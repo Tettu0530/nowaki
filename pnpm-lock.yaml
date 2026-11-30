@@ -65,7 +65,7 @@ importers:
   packages/create-nowaki-app:
     dependencies:
       create-nowaki:
-        specifier: ^1.0.0-rc.2
+        specifier: ^1.0.0-rc.3
         version: link:../create-nowaki
 
   packages/nowaki-markdoc:
