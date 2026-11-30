@@ -181,6 +181,7 @@ NowakiConfig.rewrites?: RuleList<RewriteRule>;
 NowakiConfig.headers?: RuleList<HeaderRule>;
 NowakiConfig.i18n?: I18nConfig;
 NowakiConfig.images?: ImagesConfig;
+NowakiConfig.cors?: CorsConfig;
 NowakiConfig.plugins?: (NowakiPlugin | false | null | undefined)[];
 export type RuleList<R> = R[] | (() => R[] | Promise<R[]>);
 export interface RedirectRule {}
@@ -204,6 +205,12 @@ I18nConfig.prefixDefaultLocale?: boolean;
 I18nConfig.detect?: boolean;
 export interface ImagesConfig {}
 ImagesConfig.remotePatterns?: { protocol?: "https" | "http"; hostname: string; port?: string | number; pathname?: string; }[];
+export interface CorsConfig {}
+CorsConfig.origins: string[];
+CorsConfig.methods?: string[];
+CorsConfig.headers?: string[];
+CorsConfig.credentials?: boolean;
+CorsConfig.maxAge?: number;
 export type FontConfig = GoogleFont | LocalFont;
 interface FontCommon {}
 FontCommon.family: string;
