@@ -180,6 +180,8 @@ jobs:
       - name: Same-origin host resolution (adapters + trust proxy)
         timeout-minutes: 5
         run: node scripts/origin-test.mjs
+      - name: nowaki.config CORS (preflight, allowlist, framework paths)
+        run: node scripts/cors-test.mjs
       - name: Dev SSR loader hooks (which modules re-evaluate after an edit)
         timeout-minutes: 5
         run: node scripts/loader-hooks-test.mjs
