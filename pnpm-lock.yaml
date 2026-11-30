@@ -48,8 +48,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/nowaki-runtime
       '@tsrx/preact':
-        specifier: ^0.4.0
-        version: 0.4.0(preact@11.2.0)
+        specifier: ^0.4.16
+        version: 0.4.16(preact@11.2.0)
       preact:
         specifier: ^11.2.0
         version: 11.2.0(preact-render-to-string@6.8.3)
@@ -71,8 +71,8 @@ importers:
   packages/nowaki-markdoc:
     dependencies:
       '@markdoc/markdoc':
-        specifier: 0.5.13
-        version: 0.5.13(@types/react@19.3.0)
+        specifier: 0.5.14
+        version: 0.5.14(@types/react@19.3.0)
     devDependencies:
       '@nowaki-dev/runtime':
         specifier: workspace:*
@@ -98,8 +98,8 @@ packages:
   '@jridgewell/sourcemap-codec@1.5.5':
     resolution: {integrity: sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og==}
 
-  '@markdoc/markdoc@0.5.13':
-    resolution: {integrity: sha512-0nqTrlIaQ6ppHNelsvKXiS6xqmOoBdbl0NicQauVmquhxQJTVN383KaLyomIMcRV+XWRjkCJmgO5YuziTnsw5Q==}
+  '@markdoc/markdoc@0.5.14':
+    resolution: {integrity: sha512-3t0YGkTW+ZecVcJgX/5/RLYC6ufpBOW7W/D2OG6M5ctBYbiGQeZ3VCp5dle7T3ptHdKv5QBOg0742OBZOrRUIg==}
     engines: {node: '>=14.7.0'}
     peerDependencies:
       '@types/react': '*'
@@ -117,16 +117,16 @@ packages:
     peerDependencies:
       acorn: ^8.9.0
 
-  '@tsrx/core@0.6.0':
-    resolution: {integrity: sha512-3yBH0YkVBTbatXf4QNbWtV/+JdExIr8dym1YsW5VbFphM+6eMrOINmWpgKI7O7Mwdydhx4Uua3RVwJZa2iq+Rg==}
+  '@tsrx/core@0.11.0':
+    resolution: {integrity: sha512-Lwxdb1Ri0rz/s0luJVthToiZWpM9GFUYZqF5u2FGCdITEhWE9rx7+d7PJawznUuZapeln3bv0eohFist+efCkQ==}
 
   '@tsrx/preact-runtime@0.2.0':
     resolution: {integrity: sha512-ZdAzTWwbCMWIJNFYWVo1FRbyg89Q6l6bKIH0rSCW6L9tCwCMgBZWCU+ovm+Dv5GMJR5wy+kOY2thEZmrAxj6/A==}
     peerDependencies:
       preact: '>=10'
 
-  '@tsrx/preact@0.4.0':
-    resolution: {integrity: sha512-j7D7MQkKe9qZ1KneBcD6Swd90fBABhZJxzwWNykeYZtgrDaNp9ojprQxPP3GX5vqgyUMa5gbfTdYZMGtxRfAXg==}
+  '@tsrx/preact@0.4.16':
+    resolution: {integrity: sha512-IlVNCHYl7w04m7188XTmy6ic7qO0QDTO3xFCL3x7BCgAG/mo9yS6fkhYtxMW8GKe/2Kzpx34iMkEcYw8ahO8iw==}
     peerDependencies:
       preact: '>=10'
 
@@ -150,8 +150,8 @@ packages:
   csstype@3.2.3:
     resolution: {integrity: sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==}
 
-  esrap@2.4.0:
-    resolution: {integrity: sha512-CQPcneEHw/czj32uwQC52nYnax8H4SXt25FCM+LIwGZ49cMIxpOj3bP8wmzcI+Z0HIy5KkClaPhRLfCySzwHPA==}
+  esrap@2.4.2:
+    resolution: {integrity: sha512-WpVZsWnSheHBy+fGrO/0duwnbe6ODZH1QyBbjupreSCJGojaBWRncrq+HVeIJ8eHQjEwSJg9hC4yPJyNVOrpqg==}
     peerDependencies:
       '@typescript-eslint/types': ^8.2.0
     peerDependenciesMeta:
@@ -196,7 +196,7 @@ snapshots:
 
   '@jridgewell/sourcemap-codec@1.5.5': {}
 
-  '@markdoc/markdoc@0.5.13(@types/react@19.3.0)':
+  '@markdoc/markdoc@0.5.14(@types/react@19.3.0)':
     dependencies:
       '@types/react': 19.3.0
 
@@ -206,7 +206,7 @@ snapshots:
     dependencies:
       acorn: 8.19.0
 
-  '@tsrx/core@0.6.0':
+  '@tsrx/core@0.11.0':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
       '@noble/hashes': 2.2.0
@@ -215,7 +215,7 @@ snapshots:
       '@types/estree': 1.0.9
       '@types/estree-jsx': 1.0.5
       acorn: 8.19.0
-      esrap: 2.4.0
+      esrap: 2.4.2
       get-tsconfig: 5.0.0-beta.6
       magic-string: 0.30.21
       zimmerframe: 1.1.4
@@ -227,11 +227,11 @@ snapshots:
       '@tsrx/runtime': 0.2.5
       preact: 11.2.0(preact-render-to-string@6.8.3)
 
-  '@tsrx/preact@0.4.0(preact@11.2.0)':
+  '@tsrx/preact@0.4.16(preact@11.2.0)':
     dependencies:
-      '@tsrx/core': 0.6.0
+      '@tsrx/core': 0.11.0
       '@tsrx/preact-runtime': 0.2.0(preact@11.2.0)
-      esrap: 2.4.0
+      esrap: 2.4.2
       preact: 11.2.0(preact-render-to-string@6.8.3)
       zimmerframe: 1.1.4
     transitivePeerDependencies:
@@ -253,7 +253,7 @@ snapshots:
 
   csstype@3.2.3: {}
 
-  esrap@2.4.0:
+  esrap@2.4.2:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
 
