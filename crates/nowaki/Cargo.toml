@@ -38,7 +38,7 @@ tokio = { version = "1.52.3", features = ["full"] }
 # Wraps the router so basePath framework URLs are moved before routing (front.rs `base_layer`).
 tower-layer = "0.3.3"
 xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
-comrak = { version = "0.59.0", default-features = false, features = ["syntect-fancy"] }
+comrak = { version = "1.2.0", default-features = false, features = ["syntect-fancy"] }
 serde-saphyr = "2.1.1"
 # TOML frontmatter (`+++` fences) in content entries; preserve_order keeps keys as written, like YAML.
 toml = { version = "1.1.8", default-features = false, features = ["std", "serde", "parse", "preserve_order"] }
