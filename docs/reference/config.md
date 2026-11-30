@@ -28,6 +28,7 @@ An unknown key is an error at every level, with a "did you mean" hint. Types: [r
 | [`headers`](#headers) | `RuleList<HeaderRule>` | Response headers by path. |
 | [`i18n`](#i18n) | `I18nConfig` | Locales: the default one at `/`, the others under `/<locale>/`. |
 | [`images`](#images) | `ImagesConfig` | `<Image>` options. |
+| [`cors`](#cors) | `CorsConfig` | Browser cross-origin reads (CORS) on app and API routes. |
 | [`plugins`](#plugins) | `(NowakiPlugin \| false \| null \| undefined)[]` | Build-time plugins (`@nowaki-dev/markdoc`, or your own [`NowakiPlugin`](runtime-config.md#nowakiplugin)). |
 
 ### site
@@ -149,6 +150,20 @@ Accepted keys (from the validator):
 - `images.remotePatterns[]`: `protocol`, `hostname`, `port`, `pathname`
 
 See [`ImagesConfig`](runtime-config.md#imagesconfig).
+
+### cors
+
+```ts
+cors?: CorsConfig
+```
+
+Browser cross-origin reads (CORS) on app and API routes.
+
+Accepted keys (from the validator):
+
+- `cors`: `origins`, `methods`, `headers`, `credentials`, `maxAge`
+
+See [`CorsConfig`](runtime-config.md#corsconfig).
 
 ### plugins
 
