@@ -24,7 +24,7 @@
     "test": "node --test \"test/*.test.mjs\""
   },
   "dependencies": {
-    "@markdoc/markdoc": "0.5.13"
+    "@markdoc/markdoc": "0.5.14"
   },
   "peerDependencies": {
     "@nowaki-dev/runtime": ">=0.20.0 <2 || >=1.0.0-rc.0 <2",
