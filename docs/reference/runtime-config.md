@@ -17,6 +17,7 @@ Types for nowaki.config.mjs (`@nowaki-dev/runtime/config`). `nowaki dev` / `nowa
 | [`HeaderRule`](#headerrule) | Interface | A `headers` entry: response headers for the paths matching `source`. |
 | [`I18nConfig`](#i18nconfig) | Interface | The `i18n` key: the app's locales and how URLs carry them. |
 | [`ImagesConfig`](#imagesconfig) | Interface | The `images` key: options for `<Image>`. |
+| [`CorsConfig`](#corsconfig) | Interface | The `cors` key: options for browser cross-origin reads. |
 | [`FontConfig`](#fontconfig) | Type | A `fonts` entry: a Google font ([`GoogleFont`](#googlefont)) or a local file ([`LocalFont`](#localfont)). |
 | [`GoogleFont`](#googlefont) | Interface | Downloaded from Google Fonts at build time and served from the app (pages never call Google). |
 | [`LocalFont`](#localfont) | Type | A font file in the app, copied into the build. |
@@ -41,6 +42,7 @@ export interface NowakiConfig {
     headers?: RuleList<HeaderRule>;
     i18n?: I18nConfig;
     images?: ImagesConfig;
+    cors?: CorsConfig;
     plugins?: (NowakiPlugin | false | null | undefined)[];
 }
 ```
@@ -62,6 +64,7 @@ Members:
 - `headers`: Response headers by path. They replace the default security headers of the same name.
 - `i18n`: Locales: the default one at `/`, the others under `/<locale>/`.
 - `images`: `<Image>` options.
+- `cors`: Browser cross-origin reads (CORS) on app and API routes.
 - `plugins`: Build-time plugins (`@nowaki-dev/markdoc`, or your own [`NowakiPlugin`](#nowakiplugin)). A falsy entry is
   skipped, so `cond && plugin()` works.
 
@@ -72,7 +75,7 @@ import { defineConfig } from "@nowaki-dev/runtime/config";
 export default defineConfig({ site: "https://example.com", basePath: "/app" });
 ```
 
-Uses: [`FontConfig`](#fontconfig), [`RuleList`](#rulelist), [`RedirectRule`](#redirectrule), [`RewriteRule`](#rewriterule), [`HeaderRule`](#headerrule), [`I18nConfig`](#i18nconfig), [`ImagesConfig`](#imagesconfig), [`NowakiPlugin`](#nowakiplugin).
+Uses: [`FontConfig`](#fontconfig), [`RuleList`](#rulelist), [`RedirectRule`](#redirectrule), [`RewriteRule`](#rewriterule), [`HeaderRule`](#headerrule), [`I18nConfig`](#i18nconfig), [`ImagesConfig`](#imagesconfig), [`CorsConfig`](#corsconfig), [`NowakiPlugin`](#nowakiplugin).
 
 Used by: [`defineConfig`](#defineconfig).
 
@@ -210,6 +213,32 @@ Members:
 - `remotePatterns`: The remote hosts `<Image src="https://...">` may fetch from at build time.
 - `remotePatterns[].hostname`: A host name; `*.` matches one label, `**.` any number, only as a prefix.
 - `remotePatterns[].pathname`: A path glob starting with `/` (`/photos/**`).
+
+Used by: [`NowakiConfig`](#nowakiconfig).
+
+### CorsConfig
+
+Interface. `import type { CorsConfig } from "@nowaki-dev/runtime/config";`
+
+```ts
+export interface CorsConfig {
+    origins: string[];
+    methods?: string[];
+    headers?: string[];
+    credentials?: boolean;
+    maxAge?: number;
+}
+```
+
+The `cors` key: options for browser cross-origin reads.
+
+Members:
+
+- `origins`: Allowed origin URLs (`"https://example.com"`), or `["*"]` (wildcard, no credentials).
+- `methods`: Allowed HTTP methods. Default is standard methods plus OPTIONS.
+- `headers`: Allowed request headers.
+- `credentials`: Whether to allow credentials (`Access-Control-Allow-Credentials: true`). Cannot be combined with `*`.
+- `maxAge`: Preflight cache duration in seconds (`Access-Control-Max-Age`). Default is 86400 (24h).
 
 Used by: [`NowakiConfig`](#nowakiconfig).
 

@@ -37,6 +37,8 @@ export interface NowakiConfig {
   i18n?: I18nConfig;
   /** `<Image>` options. */
   images?: ImagesConfig;
+  /** Browser cross-origin reads (CORS) on app and API routes. */
+  cors?: CorsConfig;
   /**
    * Build-time plugins (`@nowaki-dev/markdoc`, or your own {@link NowakiPlugin}). A falsy entry is
    * skipped, so `cond && plugin()` works.
@@ -111,6 +113,20 @@ export interface ImagesConfig {
     /** A path glob starting with `/` (`/photos/**`). */
     pathname?: string;
   }[];
+}
+
+/** The `cors` key: options for browser cross-origin reads. */
+export interface CorsConfig {
+  /** Allowed origin URLs (`"https://example.com"`), or `["*"]` (wildcard, no credentials). */
+  origins: string[];
+  /** Allowed HTTP methods. Default is standard methods plus OPTIONS. */
+  methods?: string[];
+  /** Allowed request headers. */
+  headers?: string[];
+  /** Whether to allow credentials (`Access-Control-Allow-Credentials: true`). Cannot be combined with `*`. */
+  credentials?: boolean;
+  /** Preflight cache duration in seconds (`Access-Control-Max-Age`). Default is 86400 (24h). */
+  maxAge?: number;
 }
 
 /**

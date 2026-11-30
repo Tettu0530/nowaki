@@ -9,9 +9,15 @@ policy in [docs/STABILITY.md](./docs/STABILITY.md) applies.
 The npm version and the milestone codename are offset — each release bundles a
 milestone's worth of work; the codename is noted per entry.
 
+
 ## [Unreleased]
 
 ### Added
+- **General CORS middleware** — opt-in `cors` in `nowaki.config` (`origins`, `methods`,
+  `headers`, `credentials`, `maxAge`). Browsers get `Access-Control-*` on app routes and API
+  handlers; `OPTIONS` preflight is answered when `Origin` and `Access-Control-Request-Method` are
+  present. Framework paths (`/__nowaki/*`, `/_nowaki/*`) never get CORS headers. Cross-origin
+  writes still pass the existing same-origin / CSRF checks.
 - **`<Link prefetch>` fetches that page when the link is in the viewport.** A plain
   `<a data-nowaki-prefetch>` does the same. Links without it still prefetch only on hover or
   touch, and a page that never shows one does not download the router any sooner. Save-Data

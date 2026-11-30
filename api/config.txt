@@ -9,6 +9,7 @@ export default  # the config object
 
 [stable top-level]
 basePath
+cors
 fonts
 headers
 i18n
@@ -20,6 +21,7 @@ site
 trailingSlash
 
 [stable nested]
+cors: origins, methods, headers, credentials, maxAge
 headers[]: source, headers, locale
 headers[].headers[]: key, value
 i18n: locales, defaultLocale, prefixDefaultLocale, detect

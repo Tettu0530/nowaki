@@ -141,6 +141,27 @@ eq(
   { site: "https://example.com", fonts: [{ family: "X", provider: "google" }] },
   "site and fonts as before",
 );
+eq(
+  (
+    await normalizeConfig({
+      cors: {
+        origins: ["https://example.com"],
+        methods: ["GET", "POST"],
+        headers: ["Content-Type"],
+        credentials: true,
+        maxAge: 3600,
+      },
+    })
+  ).cors,
+  {
+    origins: ["https://example.com"],
+    methods: ["GET", "POST", "OPTIONS"],
+    headers: ["Content-Type"],
+    credentials: true,
+    maxAge: 3600,
+  },
+  "cors defaults and OPTIONS",
+);
 
 // Top-level keys: anything outside CONFIG_KEYS is a typo, with the closest key suggested.
 eq(CONFIG_KEYS.includes("plugins") && CONFIG_KEYS.includes("basePath"), true, "CONFIG_KEYS lists the keys");
@@ -148,7 +169,7 @@ eq(await normalizeConfig({ plugins: [] }), {}, "plugins alone is fine");
 await rejects({ basepath: "/app" }, /^unknown top-level key "basepath"\. Did you mean "basePath"\?/, "unknown top-level key, with a hint");
 await rejects({ redirect: [] }, /Did you mean "redirects"\?/, "a missing s");
 await rejects({ trailingSlashes: "never" }, /Did you mean "trailingSlash"\?/, "an extra suffix");
-await rejects({ cors: {} }, /unknown top-level key "cors"\. \(allowed: site, fonts/, "no hint when nothing is close");
+await rejects({ telemetry: {} }, /unknown top-level key "telemetry"\. \(allowed: site, fonts/, "no hint when nothing is close");
 await rejects({ plugins: {} }, /plugins must be an array/, "plugins must be an array");
 await rejects({ redirects: [{ source: "/a", destination: "/b", permanentz: true }] }, /Did you mean "permanent"\?/, "nested keys get the hint too");
 eq(didYouMean("i18N", CONFIG_KEYS), "i18n", "case is ignored");
@@ -191,6 +212,9 @@ await rejects({ fonts: [{ family: "X", provider: "google", variable: "font-x" }]
 await rejects({ fonts: [{ family: "", provider: "google" }] }, /family must be a non-empty string/, "family");
 
 await rejects({ site: "example.com" }, /site must be an absolute URL/, "invalid site keeps its message");
+await rejects({ cors: { origins: ["*"], credentials: true } }, /credentials/, "cors: credentials + wildcard");
+await rejects({ cors: { origins: ["*", "https://a.test"] } }, /combine/, "cors: wildcard mixed with explicit");
+await rejects({ cors: { origins: ["https://a.test"], methods: ["*"] } }, /method/, "cors: method wildcard");
 await rejects({ basePath: "app" }, /basePath/, "basePath without a leading slash");
 await rejects({ basePath: "/a/[b]" }, /basePath/, "basePath with a param");
 await rejects({ basePath: "/__nowaki" }, /reserved/, "basePath under /__nowaki/");
