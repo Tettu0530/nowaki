@@ -1,3 +1,7 @@
+//! `nowaki dev`: the dev server. It serves app modules transformed on request, proxies pages to
+//! the dev sidecar, watches the app for HMR, and mounts the dev-only endpoints (Jetstream WS, MCP,
+//! devtools, `/@fs/`).
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -18,6 +22,8 @@ use tokio::sync::broadcast;
 
 use crate::sidecar;
 
+/// State shared by every dev route: the core, the sidecar connection, the HMR channel and the
+/// security settings of the bind.
 pub struct DevState {
     pub(crate) core: NowakiCore,
     hmr_tx: broadcast::Sender<String>,
@@ -28,13 +34,17 @@ pub struct DevState {
     /// Recent build / SSR / live / HMR errors for the MCP `recent_errors` tool.
     pub(crate) errors: Arc<crate::mcp::ErrorLog>,
     pub(crate) port: u16,
+    /// The address the dev server listens on (`--host` / `NOWAKI_HOST`), for `dev_config`.
+    pub(crate) bind_ip: std::net::IpAddr,
     pub(crate) plugins: bool,
-    /// Roots /@fs/ may serve from (canonical paths). Anything else is rejected.
+    /// Roots that `/@fs/`, `/__nowaki/ssr-module`, `/__nowaki/css` and `/__nowaki/image` may read
+    /// from (canonical paths). Anything else is rejected.
     fs_allow: Vec<PathBuf>,
-    /// Whether --host exposes all interfaces. Used for WS Origin/Host checks.
+    /// Whether the bind is reachable from other machines (`--host`, `--host <addr>` or a
+    /// non-loopback `NOWAKI_HOST`). Used for the Host and WS Origin checks.
     pub(crate) expose: bool,
-    /// nowaki.config routing from `.nowaki/routing.json` (read at startup; a change needs a restart,
-    /// which `apply_changes` says).
+    /// nowaki.config routing from `.nowaki/routing.json`, read at startup. A change needs a
+    /// restart, which `apply_changes` reports.
     front: Option<Arc<crate::front::Front>>,
     /// What `apply_changes` needs between batches: import edges and CSS Module class maps.
     hmr_graph: std::sync::Mutex<HmrGraph>,
@@ -51,12 +61,42 @@ impl DevState {
     }
 }
 
-pub async fn run(root: PathBuf, port: u16, expose: bool, open: bool) -> Result<()> {
+/// Runs `nowaki dev` for the app at `root` (canonical) until a shutdown signal. `open` opens the
+/// browser once the server listens.
+pub async fn run(root: PathBuf, bind: crate::listen::Bind, open: bool) -> Result<()> {
     let started = Instant::now();
+    // Bound first: a taken port fails before any child process starts. What the bind exposes is
+    // read from the socket, so a name that resolves to loopback keeps the loopback-only checks.
+    let listener = crate::listen::bind(&bind).await?;
+    let local = listener.local_addr()?;
+    let port = local.port();
+    let expose = crate::listen::is_exposed(local.ip());
+    // The renderer (server/sidecar.mjs) calls back on 127.0.0.1:<port>, and the MCP endpoint is
+    // loopback-only: a bind that doesn't cover 127.0.0.1 (`--host 10.0.0.5`, `--host ::1`) also
+    // listens there.
+    let loopback = if crate::listen::covers_loopback_v4(local.ip()) {
+        None
+    } else {
+        let lo = crate::listen::Bind {
+            host: crate::listen::DEFAULT_HOST.to_string(),
+            port,
+        };
+        match crate::listen::bind(&lo).await {
+            Ok(l) => Some(l),
+            // `::` on a dual-stack system already answers on 127.0.0.1.
+            Err(_) if local.ip().is_unspecified() => None,
+            Err(e) => {
+                return Err(e.context(format!(
+                    "the dev renderer also needs 127.0.0.1:{port} next to {}:{port}",
+                    bind.host
+                )))
+            }
+        }
+    };
 
     // The plugin host imports nowaki.config (plugins, and the build-time config site-config.mjs
-    // normalizes) while typegen runs and the sidecar starts; it's waited for before serving:
-    // routing (.nowaki/routing.json) must be in place for the first request.
+    // normalizes) while typegen runs and the sidecar starts. It is waited for before serving,
+    // because routing (.nowaki/routing.json) must be in place for the first request.
     let plugin_host = crate::plugins::spawn(&root, true)?;
     // env.ts is checked in Node while the sidecar and plugin host start.
     let env_check = crate::env_schema::start(&root)?;
@@ -108,7 +148,7 @@ pub async fn run(root: PathBuf, port: u16, expose: bool, open: bool) -> Result<(
         hmr_tx: hmr_tx.clone(),
         ssr_version: AtomicU64::new(1),
         sidecar_port: sidecar.port,
-        // Pass redirects (302 etc.) through to the browser (don't follow server-side).
+        // Redirects from the sidecar go to the browser as they are, not followed here.
         http: reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -116,6 +156,7 @@ pub async fn run(root: PathBuf, port: u16, expose: bool, open: bool) -> Result<(
         live_hub,
         errors,
         port,
+        bind_ip: local.ip(),
         plugins: plugin_host.is_some(),
         fs_allow: compute_fs_allow(&root),
         expose,
@@ -152,9 +193,6 @@ pub async fn run(root: PathBuf, port: u16, expose: bool, open: bool) -> Result<(
         .layer(axum::middleware::from_fn(crate::csp::layer))
         .layer(axum::middleware::map_response(crate::security_headers::add));
 
-    let bind_host = if expose { "0.0.0.0" } else { "127.0.0.1" };
-    let listener = tokio::net::TcpListener::bind((bind_host, port)).await?;
-
     let mut features: Vec<&str> = Vec::new();
     if plugin_host.is_some() {
         features.push("plugins");
@@ -165,17 +203,27 @@ pub async fn run(root: PathBuf, port: u16, expose: bool, open: bool) -> Result<(
         port,
         started.elapsed().as_millis(),
         &features,
-        expose,
+        local.ip(),
         Some(&crate::mcp::url(port)),
     );
 
     if open {
-        crate::ui::open_browser(&format!("http://localhost:{port}/"));
+        crate::ui::open_browser(&crate::ui::browser_url(local.ip(), port));
     }
 
-    // Don't wait for open HMR/live sockets on shutdown; just stop serving and drop the children.
+    // Shutdown does not wait for open HMR / live sockets: it stops serving and drops the children.
+    let also_loopback = {
+        let (app, base) = (app.clone(), base.clone());
+        async move {
+            match loopback {
+                Some(l) => serve(l, app, base).await,
+                None => std::future::pending().await,
+            }
+        }
+    };
     tokio::select! {
         r = serve(listener, app, base) => r?,
+        r = also_loopback => r?,
         _ = crate::shutdown::signal() => {}
     }
     drop(plugin_host);
@@ -251,23 +299,7 @@ fn start_watcher(root: &Path, state: Arc<DevState>) -> Result<notify::Recommende
                 return;
             }
         };
-        if !matches!(
-            event.kind,
-            EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
-        ) {
-            return;
-        }
-        let relevant: Vec<PathBuf> = event
-            .paths
-            .into_iter()
-            .filter(|p| {
-                !under(
-                    &filter_state.core.root,
-                    p,
-                    &["node_modules", ".git", "dist", "target", ".nowaki"],
-                )
-            })
-            .collect();
+        let relevant = watched_changes(&filter_state.core.root, &event);
         if !relevant.is_empty() {
             let _ = tx.send(relevant);
         }
@@ -285,8 +317,37 @@ fn start_watcher(root: &Path, state: Arc<DevState>) -> Result<notify::Recommende
     Ok(watcher)
 }
 
-/// Whether `p` is inside a directory named one of `names` (by path component, so Windows `\`
-/// paths match too; "/x/" substring checks never did there).
+/// The paths of a watcher event that can change the app: created, modified or removed files
+/// outside dependencies, build output and caches. A content or metadata change of a directory is
+/// not one: Windows reports one for a directory whenever a file in it is written (`lib` next to
+/// `lib/label.ts`), and an existing path that isn't a file reloads the page in `plan_changes`.
+/// A directory created, removed or renamed still counts.
+fn watched_changes(root: &Path, event: &notify::Event) -> Vec<PathBuf> {
+    use notify::event::ModifyKind;
+    if !matches!(
+        event.kind,
+        EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
+    ) {
+        return Vec::new();
+    }
+    let dir_touch = matches!(event.kind, EventKind::Modify(k) if !matches!(k, ModifyKind::Name(_)));
+    event
+        .paths
+        .iter()
+        .filter(|p| {
+            !under(
+                root,
+                p,
+                &["node_modules", ".git", "dist", "target", ".nowaki"],
+            )
+        })
+        .filter(|p| !(dir_touch && p.is_dir()))
+        .cloned()
+        .collect()
+}
+
+/// Whether `p` (relative to `root`) is inside a directory named one of `names`. Matches by path
+/// component, so Windows `\` paths match too.
 fn under(root: &Path, p: &Path, names: &[&str]) -> bool {
     p.strip_prefix(root)
         .unwrap_or(p)
@@ -296,7 +357,7 @@ fn under(root: &Path, p: &Path, names: &[&str]) -> bool {
 
 /// App-root files `nowaki dev` reads only at startup: nowaki.config (plugins, routing, site),
 /// env.ts (checked, public values inlined into browser modules) and the .env files the sidecar
-/// loads. (session.ts is re-imported for each SSR version.)
+/// loads. session.ts is not one of them: the sidecar re-imports it for each SSR version.
 const STARTUP_FILES: &[&str] = &[
     "nowaki.config.mjs",
     "nowaki.config.js",
@@ -321,6 +382,8 @@ fn needs_restart(root: &Path, paths: &[PathBuf]) -> Vec<String> {
     out
 }
 
+/// Applies one batch of changed files: warns about files that need a restart, rewrites the route
+/// types and content index when needed, bumps the SSR version, and sends the HMR messages.
 fn apply_changes(state: &DevState, relevant: Vec<PathBuf>) {
     let root = &state.core.root;
     let restart = needs_restart(root, &relevant);
@@ -416,17 +479,19 @@ impl HmrGraph {
 /// What a batch of file changes does to open pages.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct HmrPlan {
-    /// A full reload: config, env, session, content, a removed file, or a module no island or
-    /// route imports.
+    /// A full reload: a startup file (needs a restart), session.ts or what it imports, content/,
+    /// a removed file, a file that is neither a module nor a stylesheet, a changed module nothing
+    /// imports, or a walk past `HMR_WALK_CAP`.
     reload: bool,
     /// A route, layout or a module a route imports changed (a server-only `lib/` module too): the
     /// client refetches the page and morphs it in place.
     page: bool,
     /// Stylesheets to replace in place (the changed ones, and the ones that `@import` them).
     css: std::collections::BTreeSet<PathBuf>,
-    /// Island entries to re-import, and every module between them and the change (all get new
-    /// hot versions).
+    /// Island entries to re-import.
     islands: std::collections::BTreeSet<PathBuf>,
+    /// The island entries and every module between them and the change; all get new hot
+    /// versions.
     modules: std::collections::BTreeSet<PathBuf>,
 }
 
@@ -633,20 +698,20 @@ async fn hmr_ws(
     headers: axum::http::HeaderMap,
     State(state): State<Arc<DevState>>,
 ) -> Response {
-    if !ws_origin_ok(&headers, state.expose) {
+    if !ws_origin_ok(&headers, state.expose, state.port) {
         return (StatusCode::FORBIDDEN, "forbidden origin").into_response();
     }
     ws.on_upgrade(move |socket| handle_hmr(socket, state))
 }
 
-/// WS for server-reactive islands. Session logic lives in crate::live.
+/// The Jetstream WebSocket for live islands; the session itself runs in `crate::live`.
 async fn live_ws(
     ws: WebSocketUpgrade,
     headers: axum::http::HeaderMap,
     State(state): State<Arc<DevState>>,
 ) -> Response {
     // Cross-site WebSocket hijacking (CSWSH) guard: reject cross-origin upgrades.
-    if !ws_origin_ok(&headers, state.expose) {
+    if !ws_origin_ok(&headers, state.expose, state.port) {
         return (StatusCode::FORBIDDEN, "forbidden origin").into_response();
     }
     let http = state.http.clone();
@@ -682,8 +747,8 @@ async fn handle_hmr(mut socket: WebSocket, state: Arc<DevState>) {
     }
 }
 
-/// Server function allowlist (id → { module, export }). Dev doesn't build, so
-/// the sidecar looks RPCs up here to dispatch them.
+/// The server function allowlist (id → `{ module, export }`). Dev has no `functions.json`, so
+/// the sidecar looks RPC ids up here to dispatch them.
 async fn server_functions(State(state): State<Arc<DevState>>) -> Response {
     let core_state = state.clone();
     let body = tokio::task::spawn_blocking(move || {
@@ -711,15 +776,16 @@ async fn server_functions(State(state): State<Arc<DevState>>) -> Response {
     }
 }
 
+/// Query of `/__nowaki/ssr-module`, sent by the dev loader hooks (`server/loader-hooks.mjs`).
 #[derive(serde::Deserialize)]
 pub struct SsrModuleQuery {
     path: String,
-    #[allow(dead_code)] // cache buster (added by the Node loader)
+    #[allow(dead_code)] // The SSR version, a cache buster for Node's module cache.
     v: Option<String>,
 }
 
-/// SSR transform for the Node loader hook. `path` is user input, so canonicalize it and
-/// only pass transformable, non-sensitive files under allowed roots (blocks arbitrary reads like `?path=/etc/passwd`).
+/// The SSR transform for the Node loader hooks. `path` is user input: it is canonicalized, and
+/// only transformable, non-sensitive files under an allowed root pass (no `?path=/etc/passwd`).
 async fn ssr_module(
     State(state): State<Arc<DevState>>,
     Query(q): Query<SsrModuleQuery>,
@@ -738,8 +804,6 @@ struct RouteCssQuery {
     file: String,
 }
 
-/// The stylesheets a route (and its layouts) imports, as `/__nowaki/css` URLs, for the dev
-/// sidecar to link in the page head. Only route files under `routes/` are accepted.
 /// A self-hosted font file built by `fonts::build_dev` (`.nowaki/fonts/<name>`; names only).
 async fn dev_font(
     State(state): State<Arc<DevState>>,
@@ -817,6 +881,8 @@ async fn dev_image(
     }
 }
 
+/// The stylesheets a route (and its layouts) imports, as `/__nowaki/css` URLs, for the dev
+/// sidecar to link in the page head. Only route files under `routes/` are accepted.
 async fn route_css(State(state): State<Arc<DevState>>, Query(q): Query<RouteCssQuery>) -> Response {
     let routes_dir = state.core.root.join("routes");
     let Ok(canon) = dunce::canonicalize(&q.file) else {
@@ -905,8 +971,9 @@ async fn dev_css(State(state): State<Arc<DevState>>, Query(q): Query<DevCssQuery
         .into_response()
 }
 
-/// /@fs/<absolute path>: serves files outside the app root (pnpm store etc.). `rest` is user input, so
-/// canonicalize it, then check it's under an allowed root and non-sensitive (prevents path traversal).
+/// `/@fs/<absolute path>`: files outside the app root (the pnpm store, a workspace package).
+/// `rest` is user input: it is canonicalized and must be a non-sensitive file under an allowed
+/// root, so a path traversal goes nowhere.
 async fn serve_fs(
     State(state): State<Arc<DevState>>,
     axum::extract::Path(rest): axum::extract::Path<String>,
@@ -921,7 +988,8 @@ async fn serve_fs(
     serve_file(state, canon).await
 }
 
-/// Fallback: serve the file if it's under the app root, otherwise proxy SSR to the sidecar
+/// The fallback: config routing, then `public/` files, virtual modules and app files, else the
+/// sidecar renders the request.
 async fn serve_or_proxy(State(state): State<Arc<DevState>>, req: Request) -> Response {
     let path = req.uri().path().to_string();
     if crate::forward::is_internal_path(&path) {
@@ -949,7 +1017,8 @@ async fn serve_or_proxy(State(state): State<Arc<DevState>>, req: Request) -> Res
             return resp;
         }
     }
-    // Virtual ids never contain `..`, so reject it (prevents traversal via root.join when the synthetic dir exists).
+    // Virtual ids never contain `..`, so a path with one is refused (no traversal through
+    // `root.join` when the virtual directory exists).
     if path.starts_with(&format!("/{VIRTUAL_DIR}/")) {
         if path.split('/').any(|seg| seg == "..") {
             return (StatusCode::NOT_FOUND, "not found").into_response();
@@ -966,7 +1035,8 @@ async fn serve_or_proxy(State(state): State<Arc<DevState>>, req: Request) -> Res
 }
 
 /// URLs `nowaki dev` serves itself, which config rules never apply to: framework endpoints, the
-/// runtime and dependencies, virtual modules, islands, and any other file of the app.
+/// runtime and dependencies, virtual modules, islands, and (on GET / HEAD) any other file of the
+/// app.
 fn dev_module_url(root: &Path, path: &str, read: bool) -> bool {
     path.starts_with("/__nowaki/")
         || path.starts_with("/node_modules/")
@@ -1086,7 +1156,7 @@ async fn serve_file(state: Arc<DevState>, abs: PathBuf) -> Response {
 }
 
 async fn transform_response(state: Arc<DevState>, abs: PathBuf, mode: Mode) -> Response {
-    // oxc transforms are CPU-bound, so run them on the blocking pool
+    // oxc transforms are CPU-bound, so they run on the blocking pool.
     let core_state = state.clone();
     let file = abs.clone();
     let result = tokio::task::spawn_blocking(move || core_state.core.load_module(&abs, mode)).await;
@@ -1103,7 +1173,8 @@ async fn transform_response(state: Arc<DevState>, abs: PathBuf, mode: Mode) -> R
             let msg = format!("{err:#}");
             eprintln!("[nowaki] transform error: {msg}");
             state.errors.record("build", &msg, Some(&file), None, None);
-            // Diagnostics may contain the full source, so keep them out of the HTTP body and send them only to the same-origin HMR overlay.
+            // Diagnostics may contain the full source: they go only to the same-origin HMR
+            // overlay, never into the HTTP body.
             let _ = state
                 .hmr_tx
                 .send(json!({ "type": "error", "message": msg }).to_string());
@@ -1130,9 +1201,17 @@ async fn proxy_to_sidecar(
     let log_path = req.uri().path().to_string();
     let headers = req.headers().clone();
 
-    let body = match axum::body::to_bytes(req.into_body(), 16 * 1024 * 1024).await {
+    if let Some(rejected) = crate::form_body::reject_before_read(&headers) {
+        return rejected.into_response();
+    }
+
+    let proxy_limit = crate::form_body::proxy_body_limit();
+    let body = match axum::body::to_bytes(req.into_body(), proxy_limit).await {
         Ok(b) => b,
-        Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+        Err(err) => {
+            let (status, body) = crate::form_body::proxy_body_to_bytes_error(&err);
+            return (status, body).into_response();
+        }
     };
 
     let mut builder = state
@@ -1182,8 +1261,9 @@ async fn proxy_to_sidecar(
     }
 }
 
-/// Allowed roots for /@fs/: the app root and workspace root (shared node_modules in pnpm/monorepos).
-/// Anything else (`/etc`, home, `.env` outside the root, etc.) is rejected.
+/// The allowed roots (`DevState::fs_allow`): the app root and the workspace root (shared
+/// `node_modules` in pnpm workspaces and monorepos). Anything else (`/etc`, the home directory,
+/// an `.env` outside the root) is rejected.
 fn compute_fs_allow(root: &Path) -> Vec<PathBuf> {
     let mut allow = Vec::new();
     if let Ok(c) = dunce::canonicalize(root) {
@@ -1199,10 +1279,24 @@ fn compute_fs_allow(root: &Path) -> Vec<PathBuf> {
     allow
 }
 
-/// Nearest workspace boundary (`pnpm-workspace.yaml` or `.git`).
+/// Nearest workspace boundary (`pnpm-workspace.yaml` or `.git`). Never the home directory or the
+/// filesystem root (a dotfiles repository in `$HOME` would otherwise put all of it under `/@fs/`).
 fn workspace_root(root: &Path) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .and_then(|h| dunce::canonicalize(h).ok());
+    workspace_root_below(root, home.as_deref())
+}
+
+fn workspace_root_below(root: &Path, home: Option<&Path>) -> Option<PathBuf> {
     let mut dir = Some(root);
     while let Some(d) = dir {
+        let too_wide = d.parent().is_none()
+            || home.is_some_and(|h| dunce::canonicalize(d).is_ok_and(|c| c == h) || d == h);
+        if too_wide {
+            return None;
+        }
         if d.join("pnpm-workspace.yaml").is_file() || d.join(".git").exists() {
             return Some(d.to_path_buf());
         }
@@ -1211,18 +1305,42 @@ fn workspace_root(root: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Sensitive paths refused even under allowed roots (inside `.git`, `.env*`, private keys).
+/// Directory or file names refused anywhere under the allowed roots: VCS data, env files, and
+/// credential stores (SSH, cloud CLIs, package registry tokens, Wrangler's `.dev.vars`).
+const DENIED_NAMES: [&str; 14] = [
+    ".git",
+    ".env",
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".docker",
+    ".npmrc",
+    ".yarnrc.yml",
+    ".netrc",
+    ".pypirc",
+    ".dev.vars",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+];
+
+/// Sensitive paths refused even under allowed roots (see `DENIED_NAMES`, `.env.*`, `.dev.vars.*`,
+/// private keys and keystores by extension).
 pub(crate) fn is_denied_fs_path(p: &Path) -> bool {
     p.components().any(|c| {
         let s = c.as_os_str().to_string_lossy();
-        s == ".git" || s == ".env" || s.starts_with(".env.")
-    }) || matches!(p.extension().and_then(|e| e.to_str()), Some("pem" | "key"))
+        DENIED_NAMES.contains(&s.as_ref()) || s.starts_with(".env.") || s.starts_with(".dev.vars.")
+    }) || matches!(
+        p.extension().and_then(|e| e.to_str()),
+        Some("pem" | "key" | "p12" | "pfx" | "jks" | "keystore")
+    )
 }
 
 fn fs_path_allowed(canon: &Path, allow: &[PathBuf]) -> bool {
     !is_denied_fs_path(canon) && allow.iter().any(|root| canon.starts_with(root))
 }
 
+/// Whether a `Host` value (with or without a port) names `localhost`, `127.0.0.1` or `::1`.
 pub(crate) fn is_loopback_host(host: &str) -> bool {
     let h = if let Some(rest) = host.strip_prefix('[') {
         rest.split(']').next().unwrap_or(rest)
@@ -1235,19 +1353,56 @@ pub(crate) fn is_loopback_host(host: &str) -> bool {
     matches!(h, "localhost" | "127.0.0.1" | "::1")
 }
 
-/// DNS-rebinding guard for every dev route. On the default bind (127.0.0.1) a page on another
-/// domain can rebind its name to 127.0.0.1 and read dev responses same-origin: server-only source
-/// with its source map, `/@fs/` files, `.npmrc`. The browser still sends the attacker's name as
-/// `Host`, so only `localhost` / `127.0.0.1` / `[::1]` are accepted. `--host` exposes the server on
-/// purpose and accepts any Host. A request without Host (no browser sends one) is let through.
+/// DNS-rebinding guard for every dev route. On a loopback bind (the default 127.0.0.1) a page on
+/// another domain can rebind its name to 127.0.0.1 and read dev responses same-origin: server-only
+/// source with its source map, `/@fs/` files, `.npmrc`. The browser still sends the attacker's
+/// name as `Host`, so only `localhost` / `127.0.0.1` / `[::1]` are accepted. A non-loopback bind
+/// (`--host`, `--host <addr>`, `NOWAKI_HOST`; `expose`, read from the socket, so `--host 127.0.0.1`
+/// stays loopback-only) exposes the server on purpose; it accepts IP literals (what a LAN device
+/// types), `localhost` / `*.localhost`, mDNS `*.local` names, and the names in
+/// `NOWAKI_DEV_ALLOWED_HOSTS` (comma-separated, `*` for any): a public name the attacker controls
+/// could otherwise be rebound to the developer's machine and read through their browser. MCP and
+/// devtools check the peer address on top of this and stay loopback-only. A request without Host
+/// (no browser sends one) is let through.
 pub(crate) fn dev_host_allowed(headers: &axum::http::HeaderMap, expose: bool) -> bool {
-    if expose {
-        return true;
-    }
     match headers.get(header::HOST) {
         None => true,
-        Some(v) => v.to_str().is_ok_and(is_loopback_host),
+        Some(v) => v.to_str().is_ok_and(|h| {
+            is_loopback_host(h) || (expose && exposed_host_allowed(h, dev_allowed_hosts()))
+        }),
     }
+}
+
+/// `NOWAKI_DEV_ALLOWED_HOSTS`, read once: lowercased names without ports.
+fn dev_allowed_hosts() -> &'static [String] {
+    static HOSTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    HOSTS.get_or_init(|| {
+        std::env::var("NOWAKI_DEV_ALLOWED_HOSTS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().trim_end_matches('.').to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect()
+    })
+}
+
+/// Whether an exposed bind accepts a `Host` (see `dev_host_allowed`).
+fn exposed_host_allowed(host: &str, extra: &[String]) -> bool {
+    let name = if let Some(rest) = host.strip_prefix('[') {
+        // A bracketed IPv6 literal.
+        return rest
+            .split(']')
+            .next()
+            .is_some_and(|ip| ip.parse::<std::net::Ipv6Addr>().is_ok());
+    } else {
+        host.rsplit_once(':').map(|(h, _)| h).unwrap_or(host)
+    };
+    let name = name.trim_end_matches('.').to_ascii_lowercase();
+    name.parse::<std::net::Ipv4Addr>().is_ok()
+        || name == "localhost"
+        || name.ends_with(".localhost")
+        || name.ends_with(".local")
+        || extra.iter().any(|e| e == "*" || *e == name)
 }
 
 async fn host_guard(
@@ -1267,30 +1422,69 @@ async fn host_guard(
         StatusCode::FORBIDDEN,
         format!(
             "Blocked request: Host \"{host}\" is not allowed by the dev server. \
-             Open it at localhost, or start `nowaki dev --host` to accept other hosts.\n"
+             Open it at localhost; `nowaki dev --host` also accepts IP addresses and *.local \
+             names, and the names listed in NOWAKI_DEV_ALLOWED_HOSTS.\n"
         ),
     )
         .into_response()
 }
 
-/// Validate the WebSocket upgrade Origin (CSWSH guard). No Origin (non-browser) is allowed;
-/// same-origin is allowed, but on the default bind Host must be loopback to defeat DNS rebinding.
-fn ws_origin_ok(headers: &axum::http::HeaderMap, expose: bool) -> bool {
-    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-    let Some(origin) = origin else {
+/// Checks the `Origin` of a WebSocket upgrade (CSWSH guard). No `Origin` (not a browser) passes.
+/// Otherwise the page must come from this dev server: an `Origin` equal to `Host` (when `Host`
+/// passes [`dev_host_allowed`]), or an `Origin` on the dev server's own `port` whose host the
+/// server answers to: `localhost` / `127.0.0.1` / `[::1]` (the default bind, and the extra
+/// 127.0.0.1 listener of an exposed one), and with `--host` the names [`exposed_host_allowed`]
+/// accepts (IP literals, `*.local`, `NOWAKI_DEV_ALLOWED_HOSTS`). Another server on localhost (a
+/// different port) can't open the HMR or live socket.
+fn ws_origin_ok(headers: &axum::http::HeaderMap, expose: bool, port: u16) -> bool {
+    ws_origin_allowed(headers, expose, port, dev_allowed_hosts())
+}
+
+fn ws_origin_allowed(
+    headers: &axum::http::HeaderMap,
+    expose: bool,
+    port: u16,
+    extra: &[String],
+) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
         return true;
     };
-    let Some(origin_host) = origin.split("://").nth(1).map(|h| h.trim_end_matches('/')) else {
+    let Some((authority, origin_port)) = origin.to_str().ok().and_then(parse_origin) else {
         return false;
     };
+    // The names the dev server answers to (as dev_host_allowed checks `Host`).
+    let answers_to = |a: &str| is_loopback_host(a) || (expose && exposed_host_allowed(a, extra));
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok());
-    if let Some(host) = host {
-        if origin_host == host {
-            return expose || is_loopback_host(host);
-        }
+    if host.is_some_and(|h| h.eq_ignore_ascii_case(authority)) {
+        return answers_to(authority);
     }
-    // Even without a Host match, an explicit loopback Origin (localhost:port etc.) is allowed.
-    is_loopback_host(origin_host)
+    origin_port == port && answers_to(authority)
+}
+
+/// The authority (`host[:port]`, as `Host` writes it) and the port of an `http(s)://` Origin; the
+/// port defaults to the scheme's. None for `null` or another scheme.
+fn parse_origin(origin: &str) -> Option<(&str, u16)> {
+    let (scheme, rest) = origin.split_once("://")?;
+    let default = match scheme.to_ascii_lowercase().as_str() {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    let authority = rest.trim_end_matches('/');
+    if authority.is_empty() || authority.contains(['/', '@', '?', '#']) {
+        return None;
+    }
+    // `[::1]:3000` / `[::1]`, else `name:3000` / `name`.
+    let port = if authority.starts_with('[') {
+        authority.split_once("]:").map(|(_, p)| p)
+    } else {
+        authority.rsplit_once(':').map(|(_, p)| p)
+    };
+    let port = match port {
+        Some(p) => p.parse().ok()?,
+        None => default,
+    };
+    Some((authority, port))
 }
 
 fn mime_for(path: &Path) -> &'static str {
@@ -1315,10 +1509,10 @@ mod tests {
     #[test]
     fn rejects_paths_outside_allow_roots() {
         let allow = vec![PathBuf::from("/proj/node_modules")];
-        // Reject paths outside allowed roots (arbitrary file reads)
+        // Paths outside the allowed roots (arbitrary file reads).
         assert!(!fs_path_allowed(Path::new("/etc/passwd"), &allow));
         assert!(!fs_path_allowed(Path::new("/home/u/.ssh/id_rsa"), &allow));
-        // Also reject prefix-match slips (sibling directories)
+        // A sibling directory that only shares the prefix.
         assert!(!fs_path_allowed(
             Path::new("/proj/node_modules_evil/x"),
             &allow
@@ -1337,7 +1531,7 @@ mod tests {
     #[test]
     fn denies_sensitive_files_even_within_allow_roots() {
         let allow = vec![PathBuf::from("/proj")];
-        // Never serve .env / inside .git / private keys, even under allowed roots
+        // Never .env, files inside .git or private keys, even under an allowed root.
         assert!(!fs_path_allowed(Path::new("/proj/.env"), &allow));
         assert!(!fs_path_allowed(Path::new("/proj/.env.local"), &allow));
         assert!(!fs_path_allowed(Path::new("/proj/.git/config"), &allow));
@@ -1351,7 +1545,7 @@ mod tests {
 
     #[test]
     fn is_denied_fs_path_matches_components_not_substrings() {
-        // Don't misfire on directories whose name merely contains ".env"
+        // A directory whose name merely contains "env" is not denied.
         assert!(!is_denied_fs_path(Path::new("/proj/environments/dev.js")));
         assert!(is_denied_fs_path(Path::new("/proj/.env.production")));
     }
@@ -1369,10 +1563,10 @@ mod tests {
 
     #[test]
     fn ws_origin_rejects_cross_site() {
-        // Default bind: reject cross-origin connections to localhost (CSWSH)
+        // A cross-origin upgrade is refused on either bind (CSWSH).
         let h = hdrs(&[("host", "localhost:3000"), ("origin", "http://evil.com")]);
-        assert!(!ws_origin_ok(&h, false));
-        assert!(!ws_origin_ok(&h, true));
+        assert!(!ws_origin_ok(&h, false, 3000));
+        assert!(!ws_origin_ok(&h, true, 3000));
     }
 
     #[test]
@@ -1381,41 +1575,106 @@ mod tests {
             ("host", "localhost:3000"),
             ("origin", "http://localhost:3000"),
         ]);
-        assert!(ws_origin_ok(&h, false));
+        assert!(ws_origin_ok(&h, false, 3000));
         let h2 = hdrs(&[
             ("host", "127.0.0.1:3000"),
             ("origin", "http://127.0.0.1:3000"),
         ]);
-        assert!(ws_origin_ok(&h2, false));
+        assert!(ws_origin_ok(&h2, false, 3000));
     }
 
     #[test]
     fn ws_origin_defeats_dns_rebinding_on_default_bind() {
-        // Origin==Host but Host is non-loopback → rejected on default bind, allowed with --host
+        // Origin matches a non-loopback Host: refused on a loopback bind, and when exposed too
+        // unless the name is allowed (the Host check refuses the same names).
         let h = hdrs(&[
             ("host", "attacker.test:3000"),
             ("origin", "http://attacker.test:3000"),
         ]);
-        assert!(!ws_origin_ok(&h, false));
-        assert!(ws_origin_ok(&h, true));
+        assert!(!ws_origin_allowed(&h, false, 3000, &[]));
+        assert!(!ws_origin_allowed(&h, true, 3000, &[]));
+        assert!(ws_origin_allowed(
+            &h,
+            true,
+            3000,
+            &["attacker.test".to_string()]
+        ));
     }
 
     #[test]
     fn ws_origin_allows_missing_origin() {
-        // Native WS clients (no Origin) are allowed
+        // Non-browser WS clients (no Origin) are allowed.
         let h = hdrs(&[("host", "localhost:3000")]);
-        assert!(ws_origin_ok(&h, false));
+        assert!(ws_origin_ok(&h, false, 3000));
     }
 
     #[test]
     fn ws_origin_lan_same_origin_under_host() {
-        // With --host, same-origin on a LAN IP is allowed
+        // When exposed, a same-origin upgrade on a LAN IP is allowed.
         let h = hdrs(&[
             ("host", "192.168.1.10:3000"),
             ("origin", "http://192.168.1.10:3000"),
         ]);
-        assert!(ws_origin_ok(&h, true));
-        assert!(!ws_origin_ok(&h, false));
+        assert!(ws_origin_ok(&h, true, 3000));
+        assert!(!ws_origin_ok(&h, false, 3000));
+    }
+
+    #[test]
+    fn ws_origin_is_only_this_dev_server() {
+        let ok = |host: &str, origin: &str, expose: bool| {
+            let h = hdrs(&[("host", host), ("origin", origin)]);
+            ws_origin_allowed(&h, expose, 3000, &["devbox.example.com".to_string()])
+        };
+        // Another dev server on localhost (another port) is not this one.
+        assert!(!ok("localhost:3000", "http://localhost:5173", false));
+        assert!(!ok("127.0.0.1:3000", "http://127.0.0.1:8080", false));
+        assert!(!ok("localhost:3000", "http://[::1]:5173", true));
+        assert!(!ok("localhost:3000", "http://localhost", false));
+        // Its own port under another loopback name passes (localhost page, 127.0.0.1 socket).
+        assert!(ok("127.0.0.1:3000", "http://localhost:3000", false));
+        assert!(ok("localhost:3000", "http://[::1]:3000", false));
+        // Exposed: the extra 127.0.0.1 listener, LAN IPs and allowlisted names on the same port.
+        assert!(ok("10.0.0.5:3000", "http://127.0.0.1:3000", true));
+        assert!(ok("127.0.0.1:3000", "http://10.0.0.5:3000", true));
+        assert!(ok("10.0.0.5:3000", "http://devbox.example.com:3000", true));
+        assert!(!ok("10.0.0.5:3000", "http://devbox.example.com:4000", true));
+        assert!(!ok("10.0.0.5:3000", "http://other.example.com:3000", true));
+        // Allowlisted names count only with --host.
+        assert!(!ok(
+            "localhost:3000",
+            "http://devbox.example.com:3000",
+            false
+        ));
+        // Behind a proxy that keeps Host, Origin == Host is the dev server's own origin.
+        assert!(ok("devbox.example.com", "https://devbox.example.com", true));
+        assert!(!ok(
+            "devbox.example.com",
+            "https://devbox.example.com",
+            false
+        ));
+        // Not an http(s) origin.
+        assert!(!ok("localhost:3000", "null", false));
+        assert!(!ok("localhost:3000", "file://localhost:3000", false));
+        assert!(!ok("localhost:3000", "http://localhost:abc", false));
+    }
+
+    #[test]
+    fn parses_origins() {
+        assert_eq!(
+            parse_origin("http://localhost:3000"),
+            Some(("localhost:3000", 3000))
+        );
+        assert_eq!(
+            parse_origin("https://example.com"),
+            Some(("example.com", 443))
+        );
+        assert_eq!(
+            parse_origin("http://[::1]:3000"),
+            Some(("[::1]:3000", 3000))
+        );
+        assert_eq!(parse_origin("http://[::1]"), Some(("[::1]", 80)));
+        assert_eq!(parse_origin("http://a@b:1"), None);
+        assert_eq!(parse_origin("null"), None);
     }
 
     #[test]
@@ -1444,10 +1703,113 @@ mod tests {
             "localhost.evil.com",
         ] {
             assert!(!dev_host_allowed(&hdrs(&[("host", bad)]), false), "{bad}");
-            // --host exposes the server on purpose (LAN IPs, custom names).
-            assert!(dev_host_allowed(&hdrs(&[("host", bad)]), true), "{bad}");
         }
         assert!(dev_host_allowed(&hdrs(&[]), false));
+        // --host: LAN addresses and local names, but not a public name that could be rebound.
+        for ok in [
+            "192.168.1.10:3000",
+            "[fe80::1]:3000",
+            "my-mac.local:3000",
+            "app.localhost",
+        ] {
+            assert!(dev_host_allowed(&hdrs(&[("host", ok)]), true), "{ok}");
+        }
+        for bad in ["attacker.test:3000", "localhost.evil.com", "[evil.com]:80"] {
+            assert!(!dev_host_allowed(&hdrs(&[("host", bad)]), true), "{bad}");
+        }
+    }
+
+    #[test]
+    fn exposed_host_allow_list() {
+        let extra = vec!["devbox.example.com".to_string()];
+        assert!(exposed_host_allowed("devbox.example.com:3000", &extra));
+        assert!(exposed_host_allowed("DevBox.Example.com.", &extra));
+        assert!(!exposed_host_allowed("other.example.com", &extra));
+        assert!(exposed_host_allowed("anything.test", &["*".to_string()]));
+        assert!(exposed_host_allowed("10.0.0.2", &[]));
+    }
+
+    /// Exposure comes from the bound socket (`listen::is_exposed`), the accepted `Host`s from the
+    /// `--host` allowlist, and MCP / devtools check the peer on top: an exposed bind answers an
+    /// allowlisted Host, refuses a foreign one, and never lets a LAN peer reach MCP.
+    #[tokio::test]
+    async fn exposed_bind_uses_the_allowlist_and_mcp_stays_loopback() {
+        use tower_layer::Layer;
+        use tower_service::Service;
+        let status = |expose: bool, host: &'static str| async move {
+            let router = axum::Router::new().fallback(|| async { "ok" });
+            let mut svc = axum::middleware::from_fn_with_state(expose, host_guard).layer(router);
+            let req = Request::builder()
+                .uri("/")
+                .header(header::HOST, host)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            svc.call(req).await.unwrap().status()
+        };
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+
+        // `--host 127.0.0.1` (or a name resolving to loopback) stays loopback-only.
+        let loopback = crate::listen::is_exposed(ip("127.0.0.1"));
+        assert_eq!(status(loopback, "localhost:3000").await, StatusCode::OK);
+        assert_eq!(
+            status(loopback, "192.168.1.10:3000").await,
+            StatusCode::FORBIDDEN
+        );
+
+        // `--host` (0.0.0.0): LAN addresses and local names pass, a public name is refused.
+        let exposed = crate::listen::is_exposed(ip("0.0.0.0"));
+        assert!(exposed);
+        for ok in ["192.168.1.10:3000", "my-mac.local:3000", "localhost:3000"] {
+            assert_eq!(status(exposed, ok).await, StatusCode::OK, "{ok}");
+        }
+        assert_eq!(
+            status(exposed, "attacker.test:3000").await,
+            StatusCode::FORBIDDEN
+        );
+
+        // MCP / devtools: an allowlisted Host from a LAN peer is still refused (403 in `mcp.rs`).
+        let lan = hdrs(&[("host", "192.168.1.10:3000")]);
+        assert!(dev_host_allowed(&lan, exposed));
+        assert!(!crate::mcp::request_allowed(ip("192.168.1.20"), &lan));
+        let local = hdrs(&[("host", "127.0.0.1:3000")]);
+        assert!(crate::mcp::request_allowed(ip("127.0.0.1"), &local));
+    }
+
+    #[test]
+    fn denied_fs_paths_cover_credential_stores() {
+        for p in [
+            "/home/u/.ssh/id_ed25519",
+            "/home/u/.aws/credentials",
+            "/proj/.npmrc",
+            "/proj/.dev.vars",
+            "/proj/.dev.vars.staging",
+            "/proj/certs/site.p12",
+            "/home/u/id_rsa",
+        ] {
+            assert!(is_denied_fs_path(Path::new(p)), "{p}");
+        }
+        assert!(!is_denied_fs_path(Path::new("/proj/src/id_token.ts")));
+        assert!(!is_denied_fs_path(Path::new(
+            "/proj/node_modules/ssh/index.js"
+        )));
+    }
+
+    #[test]
+    fn workspace_root_stops_below_home_and_root() {
+        let tmp = std::env::temp_dir().join(format!("nowaki-ws-{}", std::process::id()));
+        let app = tmp.join("home/projects/app");
+        std::fs::create_dir_all(&app).unwrap();
+        // A dotfiles repository in the home directory is not a workspace.
+        std::fs::create_dir_all(tmp.join("home/.git")).unwrap();
+        let home = tmp.join("home");
+        assert_eq!(workspace_root_below(&app, Some(&home)), None);
+        // A real workspace below home still counts.
+        std::fs::write(tmp.join("home/projects/pnpm-workspace.yaml"), "").unwrap();
+        assert_eq!(
+            workspace_root_below(&app, Some(&home)),
+            Some(tmp.join("home/projects"))
+        );
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     /// The guard is a layer, so it covers the fallback (app files) and every `/__nowaki/*` route.
@@ -1745,5 +2107,93 @@ mod tests {
         assert!(plan.css.is_empty(), "{plan:?}");
         assert_eq!(plan.islands, [root.join("islands/Counter.tsx")].into());
         assert!(plan.modules.contains(&module));
+    }
+
+    #[test]
+    fn directory_touches_are_not_changes() {
+        use notify::event::{CreateKind, DataChange, ModifyKind, RemoveKind, RenameMode};
+        let (_dir, core) = hmr_app();
+        let root = core.root.clone();
+        let event = |kind: EventKind, path: &Path| notify::Event {
+            kind,
+            paths: vec![path.to_path_buf()],
+            attrs: Default::default(),
+        };
+        let lib = root.join("lib");
+        let label = root.join("lib/label.ts");
+        // What Windows reports for a write to lib/label.ts: the file, and lib itself (the CI log
+        // had `hmr reload lib, lib/label.ts, styles` for it).
+        let batch: Vec<PathBuf> = [
+            event(EventKind::Modify(ModifyKind::Any), &lib),
+            event(EventKind::Modify(ModifyKind::Any), &label),
+            event(EventKind::Modify(ModifyKind::Any), &root.join("styles")),
+            event(
+                EventKind::Modify(ModifyKind::Data(DataChange::Content)),
+                &root.join("islands"),
+            ),
+        ]
+        .iter()
+        .flat_map(|e| watched_changes(&root, e))
+        .collect();
+        assert_eq!(batch, vec![label.clone()]);
+        // So the edit stays a hot island update rather than a reload.
+        let plan = plan_changes(&core, &mut HmrGraph::default(), &batch, false);
+        assert_eq!(plan.islands, [root.join("islands/Counter.tsx")].into());
+        assert!(!plan.reload, "{plan:?}");
+
+        // A directory created, renamed or removed still counts (a removed one reloads).
+        let created = event(EventKind::Create(CreateKind::Folder), &lib);
+        assert_eq!(watched_changes(&root, &created), vec![lib.clone()]);
+        let renamed = event(EventKind::Modify(ModifyKind::Name(RenameMode::To)), &lib);
+        assert_eq!(watched_changes(&root, &renamed), vec![lib.clone()]);
+        let gone = root.join("old");
+        let removed = event(EventKind::Remove(RemoveKind::Folder), &gone);
+        assert_eq!(watched_changes(&root, &removed), vec![gone.clone()]);
+        let plan = plan_changes(&core, &mut HmrGraph::default(), &[gone], false);
+        assert!(plan.reload);
+        // Ignored places and event kinds stay ignored.
+        let dep = event(
+            EventKind::Modify(ModifyKind::Any),
+            &root.join("node_modules/x/index.js"),
+        );
+        assert!(watched_changes(&root, &dep).is_empty());
+        let access = event(EventKind::Access(notify::event::AccessKind::Any), &label);
+        assert!(watched_changes(&root, &access).is_empty());
+    }
+
+    /// The real watcher on this OS: a write to a file in a subdirectory gives that file, and no
+    /// directory reaches `plan_changes` (on Windows the subdirectory is reported as modified too).
+    #[test]
+    fn watcher_reports_the_written_file_not_its_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        let label = root.join("lib/label.ts");
+        std::fs::write(&label, "export const label = 1;\n").unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<PathBuf>>();
+        let watch_root = root.clone();
+        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+            if let Ok(event) = res {
+                let _ = tx.send(watched_changes(&watch_root, &event));
+            }
+        })
+        .unwrap();
+        watcher.watch(&root, RecursiveMode::Recursive).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::write(&label, "export const label = 2;\n").unwrap();
+        let mut seen: Vec<PathBuf> = Vec::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !seen.contains(&label) && std::time::Instant::now() < deadline {
+            if let Ok(paths) = rx.recv_timeout(Duration::from_millis(100)) {
+                seen.extend(paths);
+            }
+        }
+        // Late events for the same write.
+        while let Ok(paths) = rx.recv_timeout(Duration::from_millis(500)) {
+            seen.extend(paths);
+        }
+        assert!(seen.contains(&label), "{seen:?}");
+        assert!(seen.iter().all(|p| !p.is_dir()), "{seen:?}");
     }
 }

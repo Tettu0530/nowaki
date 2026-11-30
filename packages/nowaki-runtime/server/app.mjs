@@ -1,8 +1,10 @@
-// Core of the production app, shared by `nowaki start` and each adapter's self-contained entry.
-// clientDir / serverDir are passed in, so it's tied to neither cwd nor import.meta's location.
+// Core of the production app over dist/. `nowaki start` (prod-sidecar.mjs) uses its env behind
+// the Rust front; the node / bun / deno entries, the Vercel function and `nowaki prerender`'s
+// render servers use its node:http handler. clientDir / serverDir are passed in, so it's tied to
+// neither cwd nor import.meta's location.
 
 import { createServer } from "node:http";
-import { register } from "node:module";
+import * as nodeModule from "node:module";
 import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -21,7 +23,7 @@ import { configureSessions, sessionConfigOf } from "./session.mjs";
 import { liveProps, warnIfEphemeralLiveKey } from "./live-sign.mjs";
 import { indexPublic, lookupPublic } from "./public-files.mjs";
 import { resolveSite } from "./seo.mjs";
-import { requestOrigin } from "./origin.mjs";
+import { requestOrigin, requestUrl, vercelHosted } from "./origin.mjs";
 import { compileRules } from "./rules.mjs";
 import { compileI18n } from "./i18n.mjs";
 import { LOCALE_VARY, frontHeaders, frontLocale, frontStep, withVaryHeaders } from "./front.mjs";
@@ -33,9 +35,16 @@ import { logError } from "./log.mjs";
 import { HEALTH_BODY, HEALTH_HEADERS, isHealth } from "./health.mjs";
 
 // Route modules are imported later, so libraries in them resolve React through this hook.
-// Bun and Deno don't implement Node's module.register; their SSR keeps the old behavior.
+// Bun and Deno don't implement Node's module.register: the call throws and they run without it.
+// Node 26 deprecates module.register() (a warning on stderr at every start, which also breaks
+// JSON log output); it takes the in-thread module.registerHooks() instead.
 try {
-  register(new URL("./react-alias-hooks.mjs", import.meta.url));
+  if (Number(process.versions.node?.split(".")[0]) >= 26 && typeof nodeModule.registerHooks === "function") {
+    const { resolveSync } = await import("./react-alias-hooks.mjs");
+    nodeModule.registerHooks({ resolve: resolveSync });
+  } else {
+    nodeModule.register(new URL("./react-alias-hooks.mjs", import.meta.url));
+  }
 } catch {}
 
 const CONTENT_TYPE = {
@@ -88,7 +97,11 @@ const contentTypeOf = (name) => {
 /// The returned `handle(req, res)` is a node:http-compatible handler (also works under Bun/Deno node compat).
 /// `cdn` (an adapter's CDN, e.g. purge-vercel.mjs `vercelCdn()`): `{ purge, cacheTagHeader }`, the
 /// revalidate*() seams of handler.mjs. Without it ISR pages only send `s-maxage`.
-export async function createApp({ clientDir, serverDir, publicDir, loadDotenv = true, cdn = null } = {}) {
+/// `liveTransport`: what live.js is told to use, `"post"` (the default; this server has no
+/// /__nowaki/live WebSocket) or `"auto"` (prod-sidecar.mjs: the `nowaki start` front has one).
+/// `requireLiveSecret`: refuse live events (503) while NOWAKI_LIVE_SECRET is unset, for hosts that
+/// run many short-lived instances; the default is on under Vercel (`VERCEL=1`, origin.mjs `vercelHosted`).
+export async function createApp({ clientDir, serverDir, publicDir, loadDotenv = true, cdn = null, liveTransport = "post", requireLiveSecret = vercelHosted() } = {}) {
   if (!clientDir || !serverDir) {
     throw new Error("createApp requires clientDir and serverDir");
   }
@@ -138,7 +151,7 @@ export async function createApp({ clientDir, serverDir, publicDir, loadDotenv = 
   const liveRegistry = new Map();
   const liveByName = new Map();
   let liveCounter = 0;
-  if ((manifest.liveIslands ?? []).length > 0) warnIfEphemeralLiveKey();
+  if ((manifest.liveIslands ?? []).length > 0) warnIfEphemeralLiveKey({ refused: requireLiveSecret });
   for (const name of manifest.liveIslands ?? []) {
     const mod = await import(
       pathToFileURL(path.join(serverDir, "islands", `${name}.js`)).href
@@ -163,7 +176,7 @@ export async function createApp({ clientDir, serverDir, publicDir, loadDotenv = 
           const { state: propState, ...rest } = props;
           const state = propState ?? liveInitialState(info.mod, rest);
           const nid = `L${liveCounter++}`;
-          // Use the same signing helper as render.mjs so verify can't always fail on a missing signature.
+          // Signed with the same helper as render.mjs, so the live endpoint can verify the state.
           return h(
             "nowaki-live",
             liveProps(info.name, nid, state, liveTopics(info.mod, state)),
@@ -190,7 +203,7 @@ export async function createApp({ clientDir, serverDir, publicDir, loadDotenv = 
   } catch {}
   // Production modules never change, so each is imported once. A bare `import()` per request is
   // not free: with the react-alias loader hooks registered, every call does a synchronous round
-  // trip to the hooks thread to resolve the specifier, which was half the CPU time of a page.
+  // trip to the hooks thread to resolve the specifier, which can be half the CPU time of a page.
   const modules = new Map();
   const importOnce = (href) => {
     let p = modules.get(href);
@@ -213,7 +226,7 @@ export async function createApp({ clientDir, serverDir, publicDir, loadDotenv = 
   const moduleKey = (file) => path.relative(serverDir, file).split(path.sep).join("/");
   const serverFunctions = Object.keys(serverFnTable).length
     ? {
-        lookup: (id) => serverFnTable[id] ?? null,
+        lookup: (id) => (Object.hasOwn(serverFnTable, id) ? serverFnTable[id] : null),
         importModule: (m) => importOnce(pathToFileURL(path.join(serverDir, m)).href),
       }
     : null;
@@ -226,6 +239,9 @@ export async function createApp({ clientDir, serverDir, publicDir, loadDotenv = 
   const fonts = await readFile(path.join(serverDir, "fonts.json"), "utf8")
     .then((t) => JSON.parse(t))
     .catch(() => null);
+  // `nowaki prerender` sets NOWAKI_PRERENDER=1 on its temporary server: the pages become static
+  // files, so live islands get no live.js (it could never reach a server), streamed pages included.
+  const docOpts = { live: process.env.NOWAKI_PRERENDER !== "1", liveTransport, assetBase };
   const env = {
     dev: false,
     cors,
@@ -248,12 +264,10 @@ export async function createApp({ clientDir, serverDir, publicDir, loadDotenv = 
     ensureIslands: () => {},
     serverFunctions,
     live: liveByName.size
-      ? { lookup: (name) => liveByName.get(name) ?? null, render: liveRender }
+      ? { lookup: (name) => liveByName.get(name) ?? null, render: liveRender, requireSecret: requireLiveSecret }
       : null,
-    // `nowaki prerender` sets NOWAKI_PRERENDER=1 on its temporary server: the pages become static
-    // files, so live islands get no live.js (it could never reach a server).
-    renderDocument: (args) => prodDocument(manifest, args, { live: process.env.NOWAKI_PRERENDER !== "1", assetBase }),
-    renderShell: ({ mod, meta }) => prodShell(manifest, mod, meta, { assetBase }),
+    renderDocument: (args) => prodDocument(manifest, args, docOpts),
+    renderShell: ({ mod, meta }) => prodShell(manifest, mod, meta, docOpts),
     // Page scripts from the build (manifest.routeScripts per route / layout module).
     routeScripts: (file) =>
       memo(scriptsByFile, file, () =>
@@ -292,7 +306,7 @@ export async function createApp({ clientDir, serverDir, publicDir, loadDotenv = 
     // Set before the response's own headers, which override any of these by name.
     for (const [k, v] of missingSecurityHeaders(() => false)) res.setHeader(k, v);
     try {
-      const url = new URL(req.url, requestOrigin((name) => req.headers[name]));
+      const url = requestUrl(req.url, requestOrigin((name) => req.headers[name]));
       let pathname = url.pathname;
       let routePath;
       let localeVary = false;
@@ -396,8 +410,9 @@ function wireCdn(env, cdn) {
   setRevalidateEnv(env);
 }
 
-/// Listens via node:http. Shared launcher for adapters and `nowaki start`.
-/// The deployable (dist/server/index.mjs) uses host=0.0.0.0 so it's reachable from containers.
+/// Listens via node:http: the node / bun / deno entry (dist/server/index.mjs) and the render
+/// servers of `nowaki prerender` (start.mjs). The host defaults to NOWAKI_HOST, else 0.0.0.0, so
+/// the deployed entry is reachable from outside a container.
 export async function startServer({
   clientDir,
   serverDir,
@@ -408,7 +423,7 @@ export async function startServer({
   const server = createServer(app.handle);
   await new Promise((resolve) => {
     server.listen(port, host, () => {
-      // with PORT=0, report the actually assigned port (used by prerender etc.)
+      // With port 0 this reports the port the OS assigned (prerender reads it).
       const actual = server.address().port;
       console.log(`NOWAKI_START_READY ${actual}`);
       console.log(`[nowaki] serving production: http://${host}:${actual}`);

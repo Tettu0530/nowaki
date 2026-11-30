@@ -1,9 +1,14 @@
-// Production document assembly. Pure string processing with no node deps, so it works on Edge too.
+// Production document assembly. String processing that works on Edge too. Under NOWAKI_CSP the
+// tags emitted here carry the render's marker (server/nonce.mjs `nonceAttr`), which the CSP layer
+// turns into the response's nonce; `head` / body HTML from the app doesn't.
+
+import { nonceAttr } from "./nonce.mjs";
 
 // Prefers meta resolved after the loader, falling back to the route's static export.
 // `htmlAttrs` / `bodyAttrs` come back as attribute strings (with a leading space, escaped) for the
-// <html> / <body> tags; meta carries them already merged across layouts (handler.mjs
-// `withDocAttrs`), and a page rendered without that (404 / 500) uses its own exports.
+// <html> / <body> tags; meta carries them, and title / lang, already combined with the layouts'
+// (handler.mjs `documentMeta`). The module's own exports are the fallback for a caller that
+// passes no meta.
 export function pageMeta(meta, mod) {
   const str = (v) => (typeof v === "string" ? v : undefined);
   const html = isAttrs(meta?.htmlAttrs) ? meta.htmlAttrs : isAttrs(mod?.htmlAttrs) ? mod.htmlAttrs : {};
@@ -11,8 +16,8 @@ export function pageMeta(meta, mod) {
   const head = str(meta?.head) ?? str(mod?.head) ?? "";
   return {
     title: str(meta?.title) ?? str(mod?.title) ?? "Nowaki App",
-    head: mod?.viewTransition === true ? (head ? `${head}\n${VIEW_TRANSITION}` : VIEW_TRANSITION) : head,
-    // `export const lang` / meta().lang win; htmlAttrs.lang (say, from a layout) is the fallback.
+    head: mod?.viewTransition === true ? (head ? `${head}\n${viewTransition()}` : viewTransition()) : head,
+    // `lang` / meta().lang (the page's or a layout's) win; htmlAttrs.lang is the fallback.
     lang: str(meta?.lang) ?? str(mod?.lang) ?? attrValue(html.lang) ?? "en",
     htmlAttrs: Object.isFrozen(html) ? frozenHtmlAttrs(html) : attrString(html, ["lang"]),
     bodyAttrs: attrString(body, []),
@@ -22,9 +27,9 @@ export function pageMeta(meta, mod) {
 // `export const viewTransition = true`: the client router reads the <meta> (a navigation to or
 // from the page runs as a View Transition), and the style gives full page loads between such pages
 // a cross-document one, also with no JS. Both are in the page's head region, so the router swaps
-// them with the page. The style is nonced like any other under NOWAKI_CSP (csp.rs / csp.mjs).
-const VIEW_TRANSITION =
-  '<meta name="nowaki-view-transition" content="1" />\n<style>@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}</style>';
+// them with the page. The style gets the response's nonce under NOWAKI_CSP.
+const viewTransition = () =>
+  `<meta name="nowaki-view-transition" content="1" />\n<style${nonceAttr()}>@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}</style>`;
 
 // A frozen htmlAttrs object (handler.mjs gives every page of a locale the same one) can't change,
 // so its attribute string is built once.
@@ -76,8 +81,10 @@ function attrString(obj, skip) {
 
 // Non-streaming: scan the whole body and put preloads for used islands in <head> (avoids waterfalls).
 // `opts.live === false` (static output from `nowaki prerender`): live islands keep their first
-// HTML but ship no live.js. A static host has no server to answer its events. `opts.assetBase`:
-// where the client files are served (`/_nowaki/`, or `<basePath>/_nowaki/`).
+// HTML but ship no live.js. A static host has no server to answer its events. `opts.liveTransport`:
+// `"post"` (the default: the adapters have no /__nowaki/live WebSocket) or `"auto"` (`nowaki start`,
+// whose Rust front terminates it; start.rs `assemble` writes the same tag). `opts.assetBase`: where
+// the client files are served (`/_nowaki/`, or `<basePath>/_nowaki/`).
 export function prodDocument(manifest, { mod, body, meta }, opts = {}) {
   const m = pageMeta(meta, mod);
   const a = opts.assetBase ?? "/_nowaki/";
@@ -109,14 +116,9 @@ export function prodDocument(manifest, { mod, body, meta }, opts = {}) {
     .map((f) => `<link rel="modulepreload" href="${a}${f}" />`)
     .join("\n");
   const runtime = hasIslands
-    ? `<script id="nowaki-runtime" type="module" src="${a}${manifest.runtime}"${dataRouter(manifest, a)}></script>`
+    ? `<script${nonceAttr()} id="nowaki-runtime" type="module" src="${a}${manifest.runtime}"${dataRouter(manifest, a)}></script>`
     : "";
-  // Only `nowaki dev` / `nowaki start` terminate the /__nowaki/live WebSocket, and they assemble
-  // their own documents, so this one tells live.js to go straight to POST /__nowaki/live-event.
-  const live =
-    opts.live !== false && manifest.liveRuntime && body.includes("<nowaki-live")
-      ? `<script id="nowaki-live" type="module" src="${a}${manifest.liveRuntime}" data-live-transport="post"></script>`
-      : "";
+  const live = body.includes("<nowaki-live") ? liveScript(manifest, a, opts) : "";
 
   return `<!DOCTYPE html>
 <html lang="${escapeHtml(m.lang)}"${m.htmlAttrs}>
@@ -147,7 +149,7 @@ export function prodShell(manifest, mod, meta, opts = {}) {
     ? `<link rel="modulepreload" href="${a}${runtimeChunk}" />\n`
     : "";
   const runtimeScript = runtimeChunk
-    ? `<script id="nowaki-runtime" type="module" src="${a}${runtimeChunk}"${dataRouter(manifest, a)}></script>`
+    ? `<script${nonceAttr()} id="nowaki-runtime" type="module" src="${a}${runtimeChunk}"${dataRouter(manifest, a)}></script>`
     : "";
   const head = `<!DOCTYPE html>
 <html lang="${escapeHtml(m.lang)}"${m.htmlAttrs}>
@@ -161,14 +163,27 @@ ${runtimePreload}${m.head}
 </head>
 <body${m.bodyAttrs}>
 `;
+  // Live islands aren't known yet either: live.js comes whenever the app has any (with none on
+  // the page it opens no connection).
+  const liveTag = liveScript(manifest, a, opts);
   const tail = `
-${runtimeScript}
+${runtimeScript}${liveTag ? `\n${liveTag}` : ""}
 </body>
 </html>`;
   return { head, tail };
 }
 
-// islands.js lazily imports the SPA router from this URL when idle.
+// The live.js tag, or "" without live islands in the build or for static output (`opts.live ===
+// false`). Without `opts.liveTransport: "auto"` it tells live.js to go straight to POST
+// /__nowaki/live-event. Shared fixture with start.rs `assemble`:
+// crates/nowaki/tests/fixtures/live-script-cases.json (scripts/router-test.mjs).
+function liveScript(manifest, assetBase, opts) {
+  if (opts.live === false || !manifest.liveRuntime) return "";
+  const transport = opts.liveTransport === "auto" ? "" : ' data-live-transport="post"';
+  return `<script${nonceAttr()} id="nowaki-live" type="module" src="${assetBase}${manifest.liveRuntime}"${transport}></script>`;
+}
+
+// islands.js imports the SPA router from this URL on link intent (hover, focus, touch, or a click).
 function dataRouter(manifest, assetBase) {
   return manifest.routerRuntime ? ` data-router="${assetBase}${manifest.routerRuntime}"` : "";
 }

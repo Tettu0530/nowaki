@@ -1,5 +1,8 @@
-// Router (scanRoutes / matchRoute) tests. Match results for examples/hello/routes
-// are pinned as snapshots; precedence is checked with a synthetic table.
+// Router tests (server/router.mjs plus parts of client/router-core.js). Match results for
+// examples/hello/routes are pinned as snapshots; precedence is checked with a synthetic table.
+// Temporary apps cover route groups, parallel routes (@slot), intercepting routes, and
+// middleware / layout / error-boundary containment end to end through handleRequest. Also covers
+// carryNonces / responseNonce for client navigation under CSP and the View Transitions output.
 // Usage: node scripts/router-test.mjs
 
 import path from "node:path";
@@ -10,7 +13,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { scanRoutes, matchRoute, underPrefix, routeUnderPrefix, isRouteGroup, stripRouteGroups, interceptTarget } from "../packages/nowaki-runtime/server/router.mjs";
 import { handleRequest } from "../packages/nowaki-runtime/server/handler.mjs";
-import { matchBoundary, nonceStyles, shouldTransition } from "../packages/nowaki-runtime/client/router-core.js";
+import { carryNonces, hasNonce, matchBoundary, responseNonce, shouldTransition } from "../packages/nowaki-runtime/client/router-core.js";
 import { pageMeta, prodDocument, prodShell } from "../packages/nowaki-runtime/server/document.mjs";
 import { Link, transitionName } from "../packages/nowaki-runtime/navigation.js";
 
@@ -273,6 +276,13 @@ eq(stripRouteGroups("/(.)/x"), "/(.)/x", "(.) stays literal");
   eq((await clash(["about.js", "(b)/about.js"])) !== null, true, "a group and an ungrouped file serving one URL is an error");
   eq((await clash(["(a)/blog/[slug].js", "blog/[id].js"])) !== null, true, "param names don't avoid a collision");
   eq(await clash(["(a)/blog/[slug].js", "(b)/blog/new.js"]), null, "a literal beside a param is not a collision");
+  const removed = await clash(["index.js", "_error.js"]);
+  eq(
+    /routes\/_error\.js: `_error` is no longer a file convention.*Rename it to `_500`/.test(removed ?? ""),
+    true,
+    `_error (the removed alias of _500) is an error naming _500 (${removed})`,
+  );
+  eq(await clash(["index.js", "_500.js", "error.js"]), null, "_500 and error are fine");
   eq(await clash(["about.js", "about/index.js"]), null, "duplicates without a group are left as they were");
   eq(await clash(["(a)/_layout.js", "(b)/_layout.js", "(a)/loading.js", "loading.js"]), null, "convention files never collide");
   eq(await clash(["photo/[id].js", "@modal/photo/[id].js", "@m/(g)/photo/[x].js"]), null, "slot files serve no URL of their own");
@@ -568,16 +578,38 @@ eq(stripRouteGroups("/(.)/x"), "/(.)/x", "(.) stays literal");
   await rm(dir, { recursive: true, force: true });
 }
 
-// nonceStyles: a fetched page's <style> tags get this document's nonce before DOMParser parses
-// them (the nonce the server injected, or none); scripts and text are left alone.
+// carryNonces: before DOMParser parses a fetched page, the tags its server nonced (they carry the
+// response's nonce, `from`) get this document's; any other nonce on a <script> / <style> (raw HTML
+// that guessed one, another response's) is dropped, and tags without one stay without.
 {
-  const html = '<style nonce="aa">a{}</style><STYLE nonce="aa" media="x">b{}</STYLE><style>c{}</style><script nonce="aa">1</script><stylex></stylex><p>&lt;style</p>';
+  const html = '<style nonce="aa">a{}</style><STYLE media="x" nonce="aa">b{}</STYLE><style>c{}</style><script nonce="aa" src="/r.js"></script><script nonce="zz">1</script><stylex nonce="aa"></stylex><p nonce="aa">&lt;style nonce="aa"</p>';
   eq(
-    nonceStyles(html, "me"),
-    '<style nonce="me">a{}</style><style nonce="me" media="x">b{}</STYLE><style nonce="me">c{}</style><script nonce="aa">1</script><stylex></stylex><p>&lt;style</p>',
-    "nonceStyles: every <style> gets this document's nonce",
+    carryNonces(html, "me", "aa"),
+    '<style nonce="me">a{}</style><STYLE media="x" nonce="me">b{}</STYLE><style>c{}</style><script nonce="me" src="/r.js"></script><script>1</script><stylex nonce="aa"></stylex><p nonce="aa">&lt;style nonce="aa"</p>',
+    "carryNonces: the server's tags get this document's nonce, a guessed one is dropped",
   );
-  eq(nonceStyles(html, undefined), html, "nonceStyles: no nonce (no CSP), the HTML as it came");
+  eq(
+    carryNonces(html, "me", undefined),
+    '<style>a{}</style><STYLE media="x">b{}</STYLE><style>c{}</style><script src="/r.js"></script><script>1</script><stylex nonce="aa"></stylex><p nonce="aa">&lt;style nonce="aa"</p>',
+    "carryNonces: a response without a nonce (boundaries, no CSP there) keeps none",
+  );
+  eq(carryNonces(html, undefined, "aa"), html, "carryNonces: no nonce here (no CSP), the HTML as it came");
+  const res = (h) => ({ headers: new Headers(h) });
+  eq(
+    [
+      responseNonce(res({ "content-security-policy": "script-src 'self' 'nonce-abc123'; style-src-elem 'self' 'nonce-abc123'" })),
+      responseNonce(res({ "content-security-policy-report-only": "script-src 'nonce-def'" })),
+      responseNonce(res({})),
+    ],
+    ["abc123", "def", undefined],
+    "responseNonce: from the enforced or report-only header",
+  );
+  const el = (nonce, attr) => ({ nonce, getAttribute: () => attr });
+  eq(
+    [hasNonce(el("me", null), "me"), hasNonce(el("", "me"), "me"), hasNonce(el("aa", null), "me"), hasNonce(el("", null), undefined)],
+    [true, true, false, false],
+    "hasNonce: only this document's nonce counts",
+  );
 }
 
 // View Transitions: when the client router transitions, the route export's document output, and
@@ -646,6 +678,23 @@ eq(stripRouteGroups("/(.)/x"), "/(.)/x", "(.) stays literal");
     "transitionName: a CSS identifier, not a keyword",
   );
   eq(render(h("img", { style: transitionName("photo-1") })), '<img style="view-transition-name:photo-1;"/>', "transitionName in a style prop (SSR)");
+}
+
+// The live.js tag per server: the fixture shared with start.rs `assemble`. `nowaki start` asks for
+// liveTransport "auto" (prod-sidecar.mjs), the adapters take the default, prerender passes live false.
+{
+  const fx = JSON.parse(await readFile(new URL("../crates/nowaki/tests/fixtures/live-script-cases.json", import.meta.url), "utf8"));
+  const optsFor = { start: { liveTransport: "auto" }, adapter: {}, prerender: { live: false } };
+  const liveTag = (html) => html.match(/<script[^>]*id="nowaki-live"[^>]*><\/script>/g) ?? [];
+  for (const c of fx.cases) {
+    const opts = { ...optsFor[c.target], assetBase: fx.assetBase };
+    const doc = prodDocument(fx.manifest, { mod: {}, body: c.body, meta: { title: "t" } }, opts);
+    eq(liveTag(doc), c.script ? [c.script] : [], `live.js tag, ${c.target}: ${c.body}`);
+    const { tail } = prodShell(fx.manifest, {}, { title: "t" }, opts);
+    eq(liveTag(tail), c.streamed ? [c.streamed] : [], `live.js tag in a streamed shell, ${c.target}`);
+  }
+  const none = prodShell({ runtime: "islands-1.js" }, {}, { title: "t" }, {});
+  eq(liveTag(none.tail), [], "no live islands in the build: no live.js in a streamed shell");
 }
 
 console.log(failed ? `\nROUTER TEST FAILED (${failed})` : "\nROUTER TEST PASSED");

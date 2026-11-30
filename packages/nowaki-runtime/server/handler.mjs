@@ -13,12 +13,14 @@ import { browserPathFor, clientI18n, localeAlternates, localeGroups, splitLocale
 import { localeState, runWithLocale } from "./i18n-context.mjs";
 import { sitemapUrls } from "./isr-urls.mjs";
 import { makeContext } from "./context.mjs";
+import { requestBodyResult } from "./request-body.mjs";
 import { dispatchServerFn, runWithContext, SERVER_FN_PATH } from "./functions.mjs";
 import { corsPreflight, withCorsOnResult } from "./cors.mjs";
 import { isCrossSite } from "./origin.mjs";
 import { dispatchLiveEvent, LIVE_EVENT_PATH } from "./live-event.mjs";
 import { encodeEntries, encodeTags, flushPurge, REVALIDATE_PATH, revalidateEndpoint, revalidateEndpointEnabled, TAGS_HEADER } from "./revalidate.mjs";
 import { logError } from "./log.mjs";
+import { cspOn, nonce, nonceAttr, withCspMarker } from "./nonce.mjs";
 
 // Internal path the client router fetches loading/error boundary HTML from, once.
 export const BOUNDARIES_PATH = "/__nowaki/boundaries";
@@ -36,12 +38,19 @@ const HTML = { "content-type": "text/html; charset=utf-8" };
 const JSON_CT = { "content-type": "application/json; charset=utf-8" };
 
 /// env provides:
-///   routeTable(version) -> { routes, layouts, middleware, notFound, errorRoute }
+///   routeTable(version) -> { routes, layouts, middleware, slots, notFound, errorRoute,
+///     loadingBoundaries, errorBoundaries }
 ///   importModule(file, version) -> module
 ///   ensureIslands(version) -> prepares the island registry (call before rendering)
-///   renderDocument({ mod, body }) -> final HTML string
+///   renderDocument({ mod, body, meta }) -> final HTML string
+///   renderShell({ mod, meta }) (optional) -> { head, tail } for streamed pages
 ///   renderError(err) -> { status, headers, body } (500 page differs between dev/prod)
 ///   onError(err, ctx) (optional) -> called for every error that becomes a 500 page
+///   routeCss(file, version) / routeScripts(file, mod, version) (optional) -> a route's
+///     stylesheet URLs / page scripts (see withRouteCss / withScripts)
+///   fonts (optional) -> { css, preload } of the self-hosted fonts
+///   site, trailingSlash, staticOutput, i18n, dev (optional) -> the app's settings
+///   serverFunctions (optional) -> the server function registry for SERVER_FN_PATH
 ///   live (optional) -> { lookup(name, version), render } for POST /__nowaki/live-event
 ///   isrStore (optional) -> true on `nowaki start`: ISR responses carry `x-nowaki-tags`, and
 ///     revalidate*() calls ride on the response as `x-nowaki-purge` (server/revalidate.mjs)
@@ -51,8 +60,8 @@ const JSON_CT = { "content-type": "application/json; charset=utf-8" };
 ///     `entries` are the page's `t:<tag>` plus `p:<browser path>` (the form `purge` receives)
 ///   trace (optional) -> server/trace.mjs `createTrace`: Server-Timing phases and spans. Null when
 ///     both are off, so a request pays one check per phase.
-// Not async itself: the request's promise is routeRequest's, so an app without i18n pays this one
-// check and no extra async frame.
+// Not async itself: the request's promise is routeRequest's, so an app without i18n (and without
+// NOWAKI_CSP) pays these checks and no extra async frame. Under a CSP the request renders with a
 export function handleRequest(env, info) {
   const pre = corsPreflight(env.cors, {
     method: info.method,
@@ -62,6 +71,7 @@ export function handleRequest(env, info) {
     requestHeaders: rawHeader(info)("access-control-request-headers"),
   });
   if (pre) return Promise.resolve(pre);
+  if (cspOn()) return withCspMarker(() => (env.i18n ? localizedRequest(env, info) : routeRequest(env, info)));
   return env.i18n ? localizedRequest(env, info) : routeRequest(env, info);
 }
 
@@ -75,7 +85,8 @@ async function routeRequest(env, info, localized) {
   let match = matchRoute(table.routes, path);
   // With prefixDefaultLocale, an unprefixed page is a 404 (API and file routes still answer).
   if (match && localized && !localized.prefixed && localized.i18n.prefixDefault && !match.isApi) match = null;
-  const ctx = makeContext({ ...info, params: match?.params ?? {} });
+  // `ctx.routePath` is the path routing used: no basePath, no locale prefix.
+  const ctx = makeContext({ ...info, params: match?.params ?? {}, routePath: path });
   if (env.trace) {
     const tr = (ctx.__trace = env.trace.start(method, rawHeader(info), url.pathname));
     if (match) tr.setRoute(routeName(table, match.file));
@@ -89,7 +100,7 @@ async function routeRequest(env, info, localized) {
     enumerable: true,
   });
 
-  // Handle server function RPC before routing.
+  // Framework endpoints answer before routing and middleware.
   if (env.serverFunctions && url.pathname === SERVER_FN_PATH) {
     ctx.__purgeClosed = false;
     return finalize(ctx, await dispatchServerFn(ctx, info, env.serverFunctions, { dev: env.dev === true }));
@@ -166,7 +177,8 @@ async function routeRequest(env, info, localized) {
 
     if (crossSite && typeof mod.action === "function") return finalize(ctx, FORBIDDEN, env, table, version);
 
-    if (method !== "GET" && method !== "HEAD" && typeof mod.action === "function") {
+    // OPTIONS (a CORS preflight any site can send) never runs the action; it renders the page.
+    if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && typeof mod.action === "function") {
       const tok = ctx.__trace?.begin("action", "action");
       let out;
       try {
@@ -183,6 +195,8 @@ async function routeRequest(env, info, localized) {
     return finalize(ctx, intercepts ? varyIntercept(intercepts, path, page) : page, env, table, version);
   } catch (err) {
     if (ctx._redirect) return finalize(ctx, ctx._redirect, env, table, version); // throw path of ctx.redirect()
+    const bodyErr = requestBodyResult(err, { dev: env.dev === true, json: Boolean(match?.isApi) });
+    if (bodyErr) return finalize(ctx, bodyErr, env, table, version);
     return finalize(ctx, await render500(env, table, ctx, version, err), env, table, version);
   }
 }
@@ -399,8 +413,14 @@ async function runMiddleware(env, table, ctx, version, path, match) {
   for (const entry of table.middleware ?? []) {
     if (entry.group ? !(match && groupMiddleware(table, match.file).has(entry)) : !underPrefix(path, entry.prefix)) continue;
     const mod = await env.importModule(entry.file, version);
-    const fn = mod.default ?? mod.middleware;
-    if (typeof fn !== "function") continue;
+    const fn = mod.default;
+    if (typeof fn !== "function") {
+      // The old alias, removed in 0.20.0: an error, not a middleware that silently stops running.
+      if (mod.middleware !== undefined) {
+        throw new Error(`${entry.file}: \`export const middleware\` is no longer read (removed in 0.20.0). Use \`export default\`.`);
+      }
+      continue;
+    }
     const tok = ctx.__trace?.begin("mw", `middleware ${entry.prefix || "/"}`);
     let out;
     try {
@@ -431,7 +451,7 @@ async function handleApi(mod, ctx, fileExt) {
       body: out instanceof ArrayBuffer ? new Uint8Array(out) : out,
     };
   }
-  // also supports legacy { status, headers, body }
+  // A plain `{ status, headers, body }` object: a string body is sent as-is, anything else as JSON.
   if (out && typeof out === "object" && ("body" in out || "status" in out)) {
     return {
       status: out.status ?? 200,
@@ -456,8 +476,21 @@ function contentTypeForExt(ext) {
   return EXT_TYPES[ext.slice(1).toLowerCase()] ?? "application/octet-stream";
 }
 
+// The request's method export (`GET`, `POST`, ...), else the default export. Lowercase method
+// exports (`export function get`) were an undocumented alias, removed in 0.20.0: a module with one
+// fails every request with an error naming the export, instead of answering 405 or falling
+// through to `default`. Checked once per module.
+const API_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+const checkedApiModules = new WeakSet();
 function pickMethodHandler(mod, method) {
-  const named = mod[method] ?? mod[method?.toLowerCase?.()];
+  if (!checkedApiModules.has(mod)) {
+    const lower = API_METHODS.find((m) => typeof mod[m.toLowerCase()] === "function");
+    if (lower) {
+      throw new Error(`API route exports \`${lower.toLowerCase()}\`: method exports are uppercase (\`${lower}\`). The lowercase alias was removed in 0.20.0.`);
+    }
+    checkedApiModules.add(mod);
+  }
+  const named = mod[method];
   if (typeof named === "function") return named;
   if (typeof mod.default === "function") return mod.default;
   return null;
@@ -475,7 +508,7 @@ async function renderRoute(env, table, match, mod, ctx, version, path) {
   // The trade-off: once it's sent, the status and headers are fixed, so `meta` only sees the static
   // exports, and a loader redirect or error is handled inside the stream (see earlyDocument).
   if (mod.streaming === "early" && typeof env.renderShell === "function") {
-    const meta = await withDocAttrs(env, table, match.file, mod, version, withFonts(env, await withScripts(env, table, match.file, mod, version, await withSeo(env, table, match.file, mod, version, ctx, await withRouteCss(env, match.file, mod, version, await resolveMeta(mod, { data: undefined, params: ctx.params, url: ctx.url }), slotFiles)), slotFiles)));
+    const meta = await documentMeta(env, table, match.file, mod, version, ctx, undefined, undefined, slotFiles);
     const { head, tail } = env.renderShell({ mod, meta });
     const revalidate = isrSeconds(mod);
     return {
@@ -504,16 +537,20 @@ async function renderRoute(env, table, match, mod, ctx, version, path) {
     }
   }
   const tok = tr?.begin("render", "render");
-  // try / finally adds no frame: the untraced render runs exactly as before.
+  // try / finally adds no frame, so an untraced render pays nothing for it.
   try {
-    const meta = await withDocAttrs(env, table, match.file, mod, version, withFonts(env, await withScripts(env, table, match.file, mod, version, await withSeo(env, table, match.file, mod, version, ctx, await withRouteCss(env, match.file, mod, version, await resolveMeta(mod, { data, params: ctx.params, url: ctx.url }), slotFiles)), slotFiles)));
-    const node = await wrapLayouts(env, table, match.file, h(Page, { data, actionData: ctx.actionData, params: ctx.params, url: ctx.url }), ctx, version, slots);
+    // The layouts' loaders run first (the node is built, not rendered yet), so a layout's meta()
+    // gets its loader's data.
+    const layoutData = [];
+    const node = await wrapLayouts(env, table, match.file, h(Page, { data, actionData: ctx.actionData, params: ctx.params, url: ctx.url }), ctx, version, slots, layoutData);
+    const meta = await documentMeta(env, table, match.file, mod, version, ctx, data, layoutData, slotFiles);
 
     // With a shared Cache-Control, CDNs do ISR as-is. The `nowaki start` Rust front
     // reads x-nowaki-revalidate and caches in memory.
     const revalidate = isrSeconds(mod);
 
-    // Streaming SSR sends the shell immediately to cut TTFB (only in envs with env.renderShell).
+    // `streaming = true`: the shell goes out once the loaders have run, then the body streams
+    // (only in envs with env.renderShell).
     if (mod.streaming === true && typeof env.renderShell === "function") {
       const { head, tail } = env.renderShell({ mod, meta });
       const bodyStream = await renderToReadableStream(node);
@@ -639,7 +676,11 @@ async function renderBoundaries(env, table, version) {
       ),
     )
   ).filter(Boolean);
-  return { status: 200, headers: JSON_CT, body: JSON.stringify({ loading, error }) };
+  // Under NOWAKI_CSP the router shows this HTML in its own document, so the render's marker goes
+  // along: the router gives the tags carrying it (nonce() in a boundary) that document's nonce.
+  // It only names this response's tags; no other render ever uses it.
+  const marker = nonce();
+  return { status: 200, headers: JSON_CT, body: JSON.stringify(marker ? { loading, error, nonce: marker } : { loading, error }) };
 }
 
 // Which URLs a route group's boundary (in directory `prefix`) is for, as the client router reads
@@ -682,55 +723,104 @@ function segmentsOverlap(a, b) {
   }
 }
 
-async function resolveMeta(mod, info) {
-  let dyn = null;
-  if (mod.meta && typeof mod.meta === "object") {
-    dyn = mod.meta; // `export const meta = { title, description, openGraph, … }`
-  } else if (typeof mod.meta === "function") {
-    try {
-      dyn = await mod.meta(info);
-    } catch {
-      dyn = null; // keep rendering the page even if meta throws
-    }
-  }
+// A page's document metadata (title, head, lang, <html> / <body> attributes) from its layouts and
+// its own exports, the same on every server. `data` is the page loader's, `layoutData[i]` the
+// loader data of the i-th layout in the chain (both undefined for `streaming = "early"` and the
+// 404 / 500 pages, whose meta resolves before any loader runs). Steps, in order: meta (layouts,
+// then the page), route CSS, SEO tags, page scripts, fonts, document attributes.
+async function documentMeta(env, table, file, mod, version, ctx, data, layoutData, slotFiles) {
+  const layers = await layoutLayers(env, table, file, version, ctx, layoutData);
+  const page = await pageLayer(mod, { data, params: ctx.params, url: ctx.url }, file);
+  const meta = await withRouteCss(env, file, mod, version, withLayouts(page, layers), slotFiles);
+  const seo = withSeo(env, ctx, mod, meta, page, layers);
+  return withDocAttrs(withFonts(env, await withScripts(env, table, file, mod, version, seo, slotFiles)), page, layers);
+}
+
+// One module's metadata (a page's or a layout's): `meta` (the object, or what meta() returned)
+// and the static exports. Within a module `meta.title` / `head` / `lang` win over the `title` /
+// `head` / `lang` exports; for `htmlAttrs` / `bodyAttrs` the export merges first, then meta's.
+function layer(mod, dyn) {
   const str = (v) => (typeof v === "string" ? v : undefined);
+  const m = isObj(dyn) ? dyn : undefined;
   return {
-    title: str(dyn?.title) ?? str(mod.title),
-    head: str(dyn?.head) ?? str(mod.head),
-    lang: str(dyn?.lang) ?? str(mod.lang),
-    htmlAttrs: dyn?.htmlAttrs,
-    bodyAttrs: dyn?.bodyAttrs,
-    seo: dyn && typeof dyn === "object" ? dyn : undefined,
+    seo: m,
+    title: str(m?.title) ?? str(mod.title),
+    head: str(m?.head) ?? str(mod.head),
+    lang: str(m?.lang) ?? str(mod.lang),
+    htmlAttrs: [mod.htmlAttrs, m?.htmlAttrs],
+    bodyAttrs: [mod.bodyAttrs, m?.bodyAttrs],
   };
 }
 
-// The typed meta's head tags (seo.mjs): layouts' `export const meta` objects first (site-wide
-// defaults like openGraph.siteName), then the route's meta. They go after the route CSS and before
-// the page's own `head`.
-// Layouts' own `export const head` strings (root first) go here too, before the page's `head`.
-async function withSeo(env, table, file, mod, version, ctx, meta) {
-  const layouts = [];
-  const layoutHeads = [];
-  for (const f of file ? layoutChain(table, file) : []) {
-    const l = await env.importModule(f, version);
-    if (l?.meta && typeof l.meta === "object") layouts.push(l.meta);
-    if (typeof l?.head === "string" && l.head) layoutHeads.push(l.head);
+// A module whose `meta` isn't a function has the same layer on every request: built once.
+const staticLayers = new WeakMap();
+function staticLayer(mod) {
+  let l = staticLayers.get(mod);
+  if (!l) staticLayers.set(mod, (l = Object.freeze(layer(mod, isObj(mod.meta) ? mod.meta : undefined))));
+  return l;
+}
+
+// A page's or layout's meta(), given `{ data, params, url }`. One that throws counts as returning
+// nothing (logged): the page still renders.
+async function callMeta(mod, info, file) {
+  try {
+    return await mod.meta(info);
+  } catch (err) {
+    logError(`${file ?? info.url.pathname}: meta() failed:`, err);
+    return undefined;
   }
-  const own = meta?.seo ?? (mod?.meta && typeof mod.meta === "object" ? mod.meta : undefined);
-  if (layouts.length === 0 && !own && layoutHeads.length === 0) return meta;
-  const merged = mergeMeta(...layouts, own);
-  const title = (typeof meta?.title === "string" ? meta.title : undefined) ?? merged.title ?? mod?.title;
-  const tags = [seoTags(merged, { title, pathname: ctx.url.pathname, origin: ctx.url.origin, site: env.site, trailingSlash: env.trailingSlash, staticOutput: env.staticOutput === true }), ...layoutHeads]
-    .filter(Boolean)
-    .join("\n");
-  const next = { ...(meta ?? {}) };
-  if (next.title === undefined && typeof merged.title === "string") next.title = merged.title;
-  if (!tags) return next;
-  const head = typeof next.head === "string" ? next.head : typeof mod?.head === "string" ? mod.head : "";
+}
+
+async function pageLayer(mod, info, file) {
+  return typeof mod.meta === "function" ? layer(mod, await callMeta(mod, info, file)) : staticLayer(mod);
+}
+
+// The layers of a file's layouts, root first. A layout's meta() gets its own loader's data.
+const NO_LAYERS = Object.freeze([]);
+async function layoutLayers(env, table, file, version, ctx, layoutData) {
+  const chain = file ? layoutChain(table, file) : NO_LAYERS;
+  if (chain.length === 0) return NO_LAYERS;
+  const out = [];
+  for (let i = 0; i < chain.length; i++) {
+    const l = await env.importModule(chain[i], version);
+    if (!l) continue;
+    out.push(typeof l.meta === "function" ? layer(l, await callMeta(l, { data: layoutData?.[i], params: ctx.params, url: ctx.url }, chain[i])) : staticLayer(l));
+  }
+  return out;
+}
+
+// The document's `title` and `lang`: the page's, else the nearest layout's that sets one (leaf →
+// root). `head` and the attributes combine in withSeo / withDocAttrs.
+function withLayouts(page, layers) {
+  let title = page.title;
+  let lang = page.lang;
+  for (let i = layers.length - 1; i >= 0 && (title === undefined || lang === undefined); i--) {
+    title ??= layers[i].title;
+    lang ??= layers[i].lang;
+  }
+  return { title, head: page.head, lang };
+}
+
+// The typed meta's head tags (seo.mjs), from the layers' meta merged root first and the page's
+// last (later values win; `openGraph` / `twitter` merge one level deep, so site-wide defaults like
+// openGraph.siteName stay). They go after the route CSS and before the page's own `head`, followed
+// by the layouts' `head` strings (root first).
+function withSeo(env, ctx, mod, meta, page, layers) {
+  const seos = [];
+  const layoutHeads = [];
+  for (const l of layers) {
+    if (l.seo) seos.push(l.seo);
+    if (l.head) layoutHeads.push(l.head);
+  }
+  if (page.seo) seos.push(page.seo);
+  if (seos.length === 0 && layoutHeads.length === 0) return meta;
+  const opts = { title: meta.title, pathname: ctx.url.pathname, origin: ctx.url.origin, site: env.site, trailingSlash: env.trailingSlash, staticOutput: env.staticOutput === true };
+  const tags = [seos.length ? seoTags(mergeMeta(...seos), opts) : "", ...layoutHeads].filter(Boolean).join("\n");
+  if (!tags) return meta;
+  const head = typeof meta.head === "string" ? meta.head : "";
   const lead = head.match(/^(?:<link rel="stylesheet"[^>]*>\n?)*/)?.[0] ?? "";
   const sep = lead && !lead.endsWith("\n") ? "\n" : "";
-  next.head = `${lead}${sep}${tags}${head.length > lead.length ? `\n${head.slice(lead.length)}` : ""}`;
-  return next;
+  return { ...meta, head: `${lead}${sep}${tags}${head.length > lead.length ? `\n${head.slice(lead.length)}` : ""}` };
 }
 
 // Page scripts (`export const scripts`) of the layouts (root first) and the route, as module
@@ -755,7 +845,7 @@ async function withScripts(env, table, file, mod, version, meta, slotFiles) {
         seen.add(p);
         tags.push(`<link rel="modulepreload" href="${esc(p)}" />`);
       }
-      tags.push(`<script type="module" src="${esc(s.src)}" data-nowaki-script></script>`);
+      tags.push(`<script${nonceAttr()} type="module" src="${esc(s.src)}" data-nowaki-script></script>`);
     }
   }
   if (tags.length === 0) return meta;
@@ -777,13 +867,11 @@ function withFonts(env, meta) {
   return { ...(meta ?? {}), head: head ? `${links}\n${head}` : links };
 }
 
-// `export const htmlAttrs` / `bodyAttrs` from the layouts (root first), then the route, then what
-// the route's meta() returned, merged into one object each (document.mjs `mergeAttrs`).
-async function withDocAttrs(env, table, file, mod, version, meta) {
-  const layouts = [];
-  for (const f of layoutChain(table, file)) layouts.push(await env.importModule(f, version));
-  const merged = (key) => mergeAttrs(...layouts.map((l) => l?.[key]), mod?.[key], meta?.[key]);
-  return { ...(meta ?? {}), htmlAttrs: merged("htmlAttrs"), bodyAttrs: merged("bodyAttrs") };
+// `htmlAttrs` / `bodyAttrs`, merged into one object each (document.mjs `mergeAttrs`): the layouts
+// (root first), then the page; within each, the export, then meta's.
+function withDocAttrs(meta, page, layers) {
+  const merged = (key) => mergeAttrs(...layers.flatMap((l) => l[key]), ...page[key]);
+  return { ...meta, htmlAttrs: merged("htmlAttrs"), bodyAttrs: merged("bodyAttrs") };
 }
 
 // The page wrapped in its layouts, with every loader run (route first, then layouts leaf → root).
@@ -797,7 +885,8 @@ const NO_SLOTS = Object.freeze({});
 // Wraps the page node in the file's layouts, leaf → root, running each layout's loader in turn.
 // `slots` (resolveSlots, aligned with the layout chain) holds what each layout's @slots render;
 // a layout's slots render (their loaders run) just before its own loader.
-async function wrapLayouts(env, table, file, node, ctx, version, slots) {
+// `layoutData`, when given, gets each layout's loader data at its index in the chain.
+async function wrapLayouts(env, table, file, node, ctx, version, slots, layoutData) {
   const layouts = layoutChain(table, file);
   for (let i = layouts.length - 1; i >= 0; i--) {
     const lmod = await env.importModule(layouts[i], version);
@@ -805,6 +894,7 @@ async function wrapLayouts(env, table, file, node, ctx, version, slots) {
     if (typeof Layout !== "function") continue;
     const slotNodes = slots?.[i] ? await renderSlots(env, slots[i], ctx, version) : NO_SLOTS;
     const ldata = lmod.loader ? await lmod.loader(ctx) : undefined;
+    if (layoutData) layoutData[i] = ldata;
     node = h(Layout, { data: ldata, params: ctx.params, url: ctx.url, slots: slotNodes, children: node });
   }
   return node;
@@ -903,7 +993,7 @@ async function renderIntercept(env, slot, ctx, version, path) {
   for (const s of (typeof env.routeScripts === "function" ? await env.routeScripts(hit.file, mod, version) : null) ?? []) {
     if (!s?.src) continue;
     for (const p of s.preload ?? []) tags.push(`<link rel="modulepreload" href="${esc(p)}" />`);
-    tags.push(`<script type="module" src="${esc(s.src)}" data-nowaki-script></script>`);
+    tags.push(`<script${nonceAttr()} type="module" src="${esc(s.src)}" data-nowaki-script></script>`);
   }
   return {
     status: 200,
@@ -960,8 +1050,16 @@ function slotOwners(table, file) {
 async function earlyError(env, table, ctx, version, err, file) {
   const to = ctx._redirect?.headers?.location;
   if (to) {
-    const url = JSON.stringify(String(to)).replace(/</g, "\\u003c");
-    return `<script>location.replace(${url})</script>`;
+    // A `Location: javascript:…` header is inert, but `location.replace("javascript:…")` runs it:
+    // only http(s) targets are followed (anything else goes to the site root).
+    let target = `${basePath()}/`;
+    try {
+      if (/^https?:$/.test(new URL(String(to), ctx.url).protocol)) target = String(to);
+    } catch {
+      // unparsable: the root
+    }
+    const url = JSON.stringify(target).replace(/</g, "\\u003c");
+    return `<script${nonceAttr()}>location.replace(${url})</script>`;
   }
   logError("", err, { trace: ctx.__trace });
   const route = routeOf(table, file);
@@ -1027,7 +1125,7 @@ async function render404(env, table, ctx, version) {
     if (typeof mod.default === "function") {
       await env.ensureIslands(version);
       const body = await renderToStringAsync(h(mod.default, { url: ctx.url }));
-      const meta = withFonts(env, await withScripts(env, table, table.notFound, mod, version, await withSeo(env, table, table.notFound, mod, version, ctx, await withRouteCss(env, table.notFound, mod, version))));
+      const meta = await documentMeta(env, table, table.notFound, mod, version, ctx);
       return { status: 404, headers: HTML, body: env.renderDocument({ mod, body, meta }) };
     }
   }
@@ -1044,9 +1142,11 @@ async function render500(env, table, ctx, version, err) {
       const mod = await env.importModule(table.errorRoute, version);
       if (typeof mod.default === "function") {
         await env.ensureIslands(version);
-        const message = env.dev ? String(err?.stack ?? err) : String(err?.message ?? err);
+        // Production pages get no error text: a message can name files, queries or secrets (it is
+        // logged above). Dev keeps the stack.
+        const message = env.dev ? String(err?.stack ?? err) : "";
         const body = await renderToStringAsync(h(mod.default, { error: { message }, url: ctx.url }));
-        const meta = withFonts(env, await withScripts(env, table, table.errorRoute, mod, version, await withSeo(env, table, table.errorRoute, mod, version, ctx, await withRouteCss(env, table.errorRoute, mod, version))));
+        const meta = await documentMeta(env, table, table.errorRoute, mod, version, ctx);
         return { status: 500, headers: HTML, body: env.renderDocument({ mod, body, meta }) };
       }
     } catch {
@@ -1115,7 +1215,7 @@ function toResult(out) {
   if (typeof Response !== "undefined" && out instanceof Response) {
     return responseToResult(out);
   }
-  if (out && out.__nowakiResult) return out; // returned by ctx.redirect()/ctx.json()
+  if (out && out.__nowakiResult) return out; // ctx.redirect() / json() / html() / text()
   return null;
 }
 

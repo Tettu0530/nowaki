@@ -2,7 +2,8 @@
 //!
 //! "First load" is what production HTML references for a page (`document.mjs` / `start.rs`
 //! `assemble`): the islands runtime and the chunks it preloads when the page has a client island,
-//! each island's chunk and its preloads, and the live runtime when the page has a live island. The
+//! each island's chunk and its preloads, and the live runtime when the page has a live island (or
+//! streams, in an app with live islands: the shell can't see them, so it always loads it). The
 //! lazy SPA router chunk is not counted. Sizes are gzip (level 9), in KiB.
 //!
 //! Islands are found through the import graph, from the route and every `_layout` above it,
@@ -26,9 +27,10 @@ use crate::routes::{
 };
 use crate::NowakiCore;
 
+/// First-load client JS of one page route, and its budget.
 #[derive(Debug, Clone)]
 pub struct RouteJs {
-    /// URL pattern, e.g. `/blog/[slug]`.
+    /// Route path pattern, e.g. `/blog/[slug]`.
     pub url: String,
     /// Route file relative to the app root (POSIX separators).
     pub file: String,
@@ -45,15 +47,19 @@ pub struct RouteJs {
 }
 
 impl RouteJs {
+    /// First-load gzip size in KiB.
     pub fn kb(&self) -> f64 {
         self.gzip_bytes as f64 / 1024.0
     }
+    /// Whether the route has a budget and its first load is over it.
     pub fn over_budget(&self) -> bool {
         self.budget_kb.is_some_and(|b| self.kb() > b)
     }
 }
 
-/// Every page route (API routes and convention files excluded), in URL order.
+/// The first-load JS of every page route (API routes, convention files, and slot or intercept
+/// files excluded), sorted by route path. `client_dir` is the client build output the sizes are
+/// read from. A `budget` export that can't be read is an error.
 pub fn route_first_load(
     core: &NowakiCore,
     client: &ClientInfo,
@@ -142,9 +148,9 @@ pub fn route_first_load(
         // A streaming page sends its shell before it knows which islands render, so the shell
         // always loads the islands runtime (document.mjs prodShell), islands or not. So does a page
         // with an intercepting slot: the client router comes with the runtime.
+        let streaming = is_streaming(&path, &source);
         if client_islands.is_empty()
-            && (is_streaming(&path, &source)
-                || renders_intercepting_slot(&routes_dir, &rel, &slot_files))
+            && (streaming || renders_intercepting_slot(&routes_dir, &rel, &slot_files))
         {
             if let Some(rt) = &client.runtime {
                 add_with_preloads(&mut chunks, rt, client);
@@ -160,7 +166,9 @@ pub fn route_first_load(
                 }
             }
         }
-        if has_live {
+        // The streamed shell can't see its live islands either: it loads live.js whenever the
+        // build has any.
+        if has_live || streaming {
             if let Some(lr) = &client.live_runtime {
                 chunks.insert(lr.clone());
             }
@@ -200,7 +208,8 @@ fn add_with_preloads(chunks: &mut BTreeSet<String>, chunk: &str, client: &Client
     }
 }
 
-/// `_layout.*` files that wrap `rel`: one per directory from `routes/` down to the route's own.
+/// `_layout.*` files that wrap `rel` (relative to `routes/`): at most one per directory from
+/// `routes/` down to the route's own.
 pub fn layouts_for(routes_dir: &Path, rel: &str) -> Vec<PathBuf> {
     let mut dirs = vec![routes_dir.to_path_buf()];
     let mut dir = routes_dir.to_path_buf();
@@ -326,7 +335,8 @@ fn is_streaming(path: &Path, source: &str) -> bool {
 }
 
 /// Reads `export const budget = { js: <KiB> }` from the route's AST. None when there is no such
-/// export; an error when there is one we can't read, so a typo never silently disables a budget.
+/// export; an error when there is one that can't be read, so a typo never silently disables a
+/// budget.
 pub fn parse_budget(path: &Path, source: &str) -> Result<Option<f64>> {
     if !source.contains("budget") {
         return Ok(None);

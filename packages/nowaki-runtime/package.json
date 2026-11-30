@@ -1,6 +1,6 @@
 {
   "name": "@nowaki-dev/runtime",
-  "version": "0.19.3",
+  "version": "1.0.0-rc.2",
   "description": "Runtime for Nowaki — islands hydration client, SSR sidecar, and Node loader hooks",
   "license": "MIT",
   "author": "Tettu0530",
@@ -35,7 +35,11 @@
     "env.d.ts",
     "env-server.d.ts",
     "session.js",
-    "session.d.ts"
+    "session.d.ts",
+    "config.js",
+    "config.d.ts",
+    "jsx-runtime.js",
+    "jsx-runtime.d.ts"
   ],
   "exports": {
     ".": {
@@ -65,6 +69,18 @@
     "./session": {
       "types": "./session.d.ts",
       "default": "./session.js"
+    },
+    "./config": {
+      "types": "./config.d.ts",
+      "default": "./config.js"
+    },
+    "./jsx-runtime": {
+      "types": "./jsx-runtime.d.ts",
+      "default": "./jsx-runtime.js"
+    },
+    "./jsx-dev-runtime": {
+      "types": "./jsx-runtime.d.ts",
+      "default": "./jsx-runtime.js"
     },
     "./client/*": "./client/*",
     "./server/*": "./server/*"

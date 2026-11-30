@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# CI: Deploy adapters — self-contained node entry + static + streaming SSR
-# Run from the repo root after `cargo build -p nowaki` and `pnpm install`.
+# CI: builds examples/hello with each deploy adapter and checks the output: the node adapter's
+# server over HTTP (ports 3310-3312), static output on disk, the cloudflare worker called in Node,
+# and the vercel function over HTTP (3320, run from a copy outside the app). Then runs rules-e2e.mjs,
+# i18n-e2e.mjs, gallery-e2e.mjs and server-deps-e2e.mjs on the adapters.
+# Needs `cargo build -p nowaki` and `pnpm install`; run as `bash scripts/ci/e2e-adapters.sh`.
 set -e
 trap 'echo "::error file=${BASH_SOURCE[0]},line=$LINENO::failed: $BASH_COMMAND" >&2' ERR
 # A failed step exits here: stop the servers this script started, or they keep the ports.
@@ -24,7 +27,7 @@ curl -sf http://127.0.0.1:3310/ | grep -q "nowaki-island"   # SSR + island marke
 # HMR and the dev toolbar are dev-only: no trace of them in a production page
 ! curl -sf http://127.0.0.1:3310/ | grep -qE 'hmr\.js|toolbar\.js|refresh\.js|data-toolbar|__nowaki/(hmr|devtools)' || exit 1
 test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3310/__nowaki/devtools?url=/)" = 404
-# ISR cache headers reach the CDN directly here (0.16.2): a cookie-dependent page is private, a
+# ISR cache headers reach the CDN directly here: a cookie-dependent page is private, a
 # header-dependent one names the header in Vary, one that reads nothing stays public
 curl -s -D - -o /dev/null -H 'cookie: user=alice' http://127.0.0.1:3310/isr-cookie | grep -qi '^cache-control: private'
 ! curl -s -D - -o /dev/null -H 'cookie: user=alice' http://127.0.0.1:3310/isr-cookie | grep -qi '^cache-control:.*s-maxage' || exit 1
@@ -36,7 +39,7 @@ curl -s -D - -o /dev/null http://127.0.0.1:3310/isr | grep -qi '^cache-control: 
 curl -s -D - -o /dev/null http://127.0.0.1:3310/isr-sets-cookie | grep -qi '^set-cookie: visited=1'
 curl -s -D - -o /dev/null http://127.0.0.1:3310/isr-sets-cookie | grep -qi '^cache-control: private, no-cache'
 ! curl -s -D - -o /dev/null http://127.0.0.1:3310/isr-sets-cookie | grep -qiE '^cache-control:.*(public|s-maxage)' || exit 1
-# route / layout CSS: linked in the head, served as text/css (0.16.1)
+# route and layout CSS is linked in the head
 curl -sf http://127.0.0.1:3310/styled | grep -qE '<link rel="stylesheet" href="/_nowaki/styled\.[0-9a-f]+\.css"'
 curl -sf http://127.0.0.1:3310/about | grep -qE '<link rel="stylesheet" href="/_nowaki/site\.[0-9a-f]+\.css"'
 # `export const viewTransition` through the node adapter's document (document.mjs prodDocument)
@@ -53,6 +56,8 @@ grep -q "Couldn't display this page" /tmp/nowaki-early-fail.html
 ! grep -q 'the data source is down' /tmp/nowaki-early-fail.html || exit 1  # no message in production
 curl -s 'http://127.0.0.1:3310/stream-early?go=1' | grep -q 'location.replace("/about")'
 curl -sf http://127.0.0.1:3310/api/hello | grep -q '"hello":"nowaki"'
+# no internal x-nowaki-* response header, no Set-Cookie on a shared-cacheable response (node)
+node scripts/security-e2e.mjs headers http://127.0.0.1:3310 "node adapter"
 # /__nowaki/health is answered before routing, never cached; no Server-Timing unless asked for
 test "$(curl -sf http://127.0.0.1:3310/__nowaki/health)" = '{"status":"ok"}'
 curl -s -D - -o /dev/null http://127.0.0.1:3310/__nowaki/health | grep -qi '^cache-control: no-store'
@@ -62,7 +67,7 @@ test -f examples/hello/dist/server/session.js
 SESSION_COOKIE=$(curl -s -D - -o /dev/null -XPOST -H 'origin: http://127.0.0.1:3310' -d 'op=login&user=node' http://127.0.0.1:3310/api/session | tr -d '\r' | awk 'tolower($1)=="set-cookie:" {print $2}' | cut -d';' -f1)
 echo "$SESSION_COOKIE" | grep -q '^hello_session=v1\.'
 curl -sf -H "cookie: $SESSION_COOKIE" http://127.0.0.1:3310/api/session | grep -q '"user":"node"'
-# API routes reject cross-site writes by default (0.19): the session is untouched, `csrf = false` opts out
+# API routes reject cross-site writes by default: the session is untouched, `csrf = false` opts out
 test "$(curl -s -o /dev/null -w '%{http_code}' -XPOST -H 'origin: http://evil.test' -H "cookie: $SESSION_COOKIE" -d 'op=inc' http://127.0.0.1:3310/api/session)" = 403
 curl -sf -H "cookie: $SESSION_COOKIE" http://127.0.0.1:3310/api/session | grep -q '"user":"node","n":0'
 test "$(curl -s -o /dev/null -w '%{http_code}' -XPOST -H 'origin: http://127.0.0.1:3310' -H 'content-type: application/json' -d '{}' http://127.0.0.1:3310/api/echo)" = 200
@@ -110,6 +115,8 @@ curl -s -D - -o /dev/null http://127.0.0.1:3310/ | grep -qi "^content-security-p
 # streaming SSR route (export const streaming = true) renders a complete document
 curl -sf http://127.0.0.1:3310/stream | grep -q "Streaming SSR"
 curl -sf http://127.0.0.1:3310/stream | grep -q "nowaki-island"
+# a streamed shell can't see its live islands: live.js comes with it, in POST mode
+curl -sf http://127.0.0.1:3310/stream | grep -qE '/_nowaki/live\.[0-9a-f]+\.js" data-live-transport="post"'
 # ISR signal is universal: the node adapter emits the same Cache-Control,
 # so the page gets stale-while-revalidate on any CDN/edge without the Rust front.
 curl -s -D - -o /dev/null http://127.0.0.1:3310/isr | grep -qi 'cache-control: public, s-maxage=2, stale-while-revalidate'
@@ -125,12 +132,13 @@ echo "$LIVE_OUT" | grep -qE '"sig":"v1\.[^"]+"'
 test "$(echo "$LIVE_OUT" | grep -cF "$LIVE_SIG")" = 0
 test "$(curl -s -o /dev/null -w '%{http_code}' -XPOST -H 'content-type: application/json' -H 'x-nowaki-live: 1' -H 'origin: http://evil.test' -d "$LIVE_EV" http://127.0.0.1:3310/__nowaki/live-event)" = "403"
 kill $NODE_PID
-# CSP on the node adapter (report-only): nonce on every script/style
+# CSP on the node adapter (report-only): the nonce on Nowaki's scripts/styles and nonce() tags only
 # (with NOWAKI_SERVER_TIMING=1 on the same run: the handler's phases on the node adapter)
 NOWAKI_CSP=report-only NOWAKI_SERVER_TIMING=1 PORT=3312 node examples/hello/dist/server/index.mjs &
 CSPN_PID=$!
 for i in $(seq 1 20); do curl -sf http://127.0.0.1:3312/ >/dev/null && break; sleep 1; done
 node scripts/csp-e2e.mjs http://127.0.0.1:3312 --report-only
+node scripts/security-e2e.mjs headers http://127.0.0.1:3312 "node adapter, NOWAKI_CSP"
 curl -s -D - -o /dev/null http://127.0.0.1:3312/ | tr -d '\r' | grep -qiE '^server-timing: mw;dur=[0-9.]+, loader;dur=[0-9.]+, render;dur=[0-9.]+$'
 kill $CSPN_PID
 
@@ -174,6 +182,7 @@ ls examples/hello/dist/static/_nowaki/styled.*.css >/dev/null
 grep -q 'nowaki-live name="LiveCounter"' examples/hello/dist/static/live/index.html
 ! grep -q '/_nowaki/live\.' examples/hello/dist/static/live/index.html || exit 1
 ! grep -q '/_nowaki/live\.' examples/hello/dist/static/poll/index.html || exit 1
+! grep -q '/_nowaki/live\.' examples/hello/dist/static/stream/index.html || exit 1
 # the SPA router's boundaries fetch is answered by a static file (no 404 on static hosts)
 node -e 'const b=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(!Array.isArray(b.loading)||!Array.isArray(b.error)||!b.loading.length) process.exit(1)' examples/hello/dist/static/__nowaki/boundaries
 grep -q '/__nowaki/boundaries' examples/hello/dist/static/_headers
@@ -193,8 +202,8 @@ grep -q '<nowaki-island name="Counter"' examples/hello/dist/static/docs/componen
 grep -q '<h1 id="a-markdoc-page">A Markdoc page</h1>' examples/hello/dist/static/markdoc/index.html
 grep -q '<nowaki-island name="Counter"' examples/hello/dist/static/markdoc/index.html
 grep -q 'class="callout callout-warning"' examples/hello/dist/static/docs/markdoc/index.html
-# SEO in the static output: sitemap.xml generated against the site, public/robots.txt kept
-# static output: page URLs end in / (the page is docs/intro/index.html)
+# SEO in the static output: sitemap.xml generated against the site (page URLs end in /, as the
+# page is docs/intro/index.html), public/robots.txt kept
 grep -q '<loc>https://hello.nowaki.dev/docs/intro/</loc>' examples/hello/dist/static/sitemap.xml
 ! grep -qE '/boom<|/secret<' examples/hello/dist/static/sitemap.xml || exit 1
 grep -q 'User-agent: \*' examples/hello/dist/static/robots.txt
@@ -223,6 +232,8 @@ test -f examples/hello/dist/static/.well-known/security.txt
 ./target/debug/nowaki build examples/hello --adapter cloudflare
 # the worker's fetch handler, called directly in Node (web.mjs end to end, no wrangler)
 node scripts/edge-handler-test.mjs examples/hello/dist/worker
+# no internal x-nowaki-* response header, no Set-Cookie on a shared-cacheable response (worker)
+node scripts/security-e2e.mjs headers-worker examples/hello/dist/worker
 # no HMR or dev toolbar in the worker's pages
 node -e 'import(require("url").pathToFileURL(process.argv[1]).href).then(async ({ default: w }) => {
   const env = { ASSETS: { fetch: async () => new Response("", { status: 404 }) } };
@@ -240,9 +251,9 @@ grep -q '"directory": "./assets"' examples/hello/dist/worker/wrangler.jsonc
 ls examples/hello/dist/worker/assets/_nowaki/manifest.json >/dev/null
 grep -q 'User-agent' examples/hello/dist/worker/assets/robots.txt
 ! test -e examples/hello/dist/worker/assets/.hidden || exit 1
-# vercel adapter: Build Output API v3 (.vercel/output): config + static + a
-# self-contained Node serverless function. Run the function (Vercel's launcher
-# invokes its default (req,res) handler) and confirm SSR + islands + API work.
+# vercel adapter: Build Output API v3 (.vercel/output): config, static files and a
+# self-contained Node serverless function. The function's default (req, res) handler (what
+# Vercel's launcher calls) is served on 3320 for the checks below.
 ./target/debug/nowaki build examples/hello --adapter vercel
 test -f examples/hello/.vercel/output/config.json
 grep -q '"version": 3' examples/hello/.vercel/output/config.json
@@ -254,20 +265,28 @@ test -d examples/hello/.vercel/output/static/_nowaki
 grep -q 'User-agent' examples/hello/.vercel/output/static/robots.txt
 ! test -e examples/hello/.vercel/output/static/.hidden || exit 1
 grep -q 'media/hello%20world' examples/hello/.vercel/output/config.json
-# the function must NOT carry a nested preact (would double-instance and break hooks)
+# the function must not carry a nested preact (a second instance breaks hooks)
 ! test -d examples/hello/.vercel/output/functions/index.func/node_modules/@nowaki-dev/runtime/node_modules || exit 1
-# Started with its PID kept, so it is stopped below (a subshell left it running after the script).
-(cd examples/hello/.vercel/output/functions/index.func \
+# The function runs from a copy outside the app, as on Vercel: no node_modules above it, so every
+# package its server code imports (zod for env.ts, @nowaki-dev/markdoc, ...) must be inside it.
+# `exec` makes $! the PID of node itself, so the kill below stops it.
+VERCEL_FUNC="$(mktemp -d)/index.func"
+cp -R examples/hello/.vercel/output/functions/index.func "$VERCEL_FUNC"
+(cd "$VERCEL_FUNC" \
   && exec node -e 'import("./index.mjs").then(m=>require("http").createServer(m.default).listen(3320))') &
 VERCEL_PID=$!
 for i in $(seq 1 20); do curl -sf http://127.0.0.1:3320/ >/dev/null && break; sleep 1; done
 curl -sf http://127.0.0.1:3320/ | grep -q "nowaki-island"
 curl -sf http://127.0.0.1:3320/api/hello | grep -q '"hello":"nowaki"'
+node scripts/security-e2e.mjs headers http://127.0.0.1:3320 "vercel function"
 # API CSRF default on the vercel function: cross-site POST 403, same-origin 200, `csrf = false` 200
 test "$(curl -s -o /dev/null -w '%{http_code}' -XPOST -H 'origin: http://evil.test' -H 'content-type: application/json' -d '{}' http://127.0.0.1:3320/api/echo)" = 403
 test "$(curl -s -o /dev/null -w '%{http_code}' -XPOST -H 'origin: http://127.0.0.1:3320' -H 'content-type: application/json' -d '{}' http://127.0.0.1:3320/api/echo)" = 200
 test "$(curl -s -o /dev/null -w '%{http_code}' -XPOST -H 'origin: http://evil.test' -H 'content-type: application/json' -d '{}' http://127.0.0.1:3320/api/webhook)" = 200
 curl -sf http://127.0.0.1:3320/docs/intro | grep -q '<h2 id="why-content-collections"'   # content on vercel
+# env.ts (zod) and Markdoc (@nowaki-dev/markdoc, @markdoc/markdoc) from inside the function
+curl -sf http://127.0.0.1:3320/env | grep -q 'token length 15'
+curl -sf http://127.0.0.1:3320/markdoc | grep -q 'class="callout callout-tip"'
 curl -sf http://127.0.0.1:3320/nav | grep -q 'href="/blog/hello"'
 # CDN purge: ISR pages carry Vercel-Cache-Tag (their tags + their path), other pages none
 curl -s -D - -o /dev/null http://127.0.0.1:3320/isr-tagged | grep -qiE '^vercel-cache-tag: t:isr-demo,p:/isr-tagged[[:space:]]*$'
@@ -276,6 +295,24 @@ curl -s -D - -o /dev/null http://127.0.0.1:3320/isr | grep -qiE '^vercel-cache-t
 # revalidateTag in an action without @vercel/functions installed: a warned no-op, the redirect stands
 curl -s -o /dev/null -w '%{http_code}' -X POST -H 'origin: http://127.0.0.1:3320' -d kind=tag http://127.0.0.1:3320/isr-tagged | grep -q '^303$'
 kill $VERCEL_PID
+# live on Vercel (VERCEL=1): without NOWAKI_LIVE_SECRET the live page renders but its events are
+# refused (503, every instance would sign with its own key); with it they apply
+vercel_live() {
+  (cd examples/hello/.vercel/output/functions/index.func \
+    && exec env VERCEL=1 "$@" node -e 'import("./index.mjs").then(m=>require("http").createServer(m.default).listen(3320))') &
+  VERCEL_PID=$!
+  for i in $(seq 1 20); do curl -sf http://127.0.0.1:3320/live >/dev/null && break; sleep 1; done
+  curl -sf http://127.0.0.1:3320/live | grep -q 'nowaki-live name="LiveCounter"'
+  VSIG=$(curl -sf http://127.0.0.1:3320/live | grep -oE 'sig="v1\.[^"]+"' | head -1 | cut -d'"' -f2)
+  VEV="{\"name\":\"LiveCounter\",\"state\":{\"count\":0},\"sig\":\"$VSIG\",\"handler\":\"inc\"}"
+  VCODE=$(curl -s -o /dev/null -w '%{http_code}' -XPOST -H 'content-type: application/json' -H 'x-nowaki-live: 1' -H 'origin: http://127.0.0.1:3320' -d "$VEV" http://127.0.0.1:3320/__nowaki/live-event)
+  kill $VERCEL_PID
+  wait $VERCEL_PID 2>/dev/null || true
+}
+vercel_live env -u NOWAKI_LIVE_SECRET
+test "$VCODE" = 503
+vercel_live NOWAKI_LIVE_SECRET=e2e-adapters-live-secret-0123456789
+test "$VCODE" = 200
 # nowaki.config redirects / rewrites / headers / basePath / trailingSlash on the node, cloudflare,
 # vercel and static adapters (a generated app; the servers listen on 3313 and 3314)
 node scripts/rules-e2e.mjs node cloudflare vercel static --port 3313
@@ -284,5 +321,9 @@ node scripts/rules-e2e.mjs node cloudflare vercel static --port 3313
 node scripts/i18n-e2e.mjs node cloudflare static --port 3315
 # examples/gallery on the node adapter (3331), the cloudflare worker (with a stand-in Cache API
 # and zone purge: an edited post is fresh on the next request), the vercel function behind a
-# stand-in CDN with a fake @vercel/functions (3331), and what static output can serve of it
+# stand-in CDN with a fake @vercel/functions (also 3331, after the node server stopped), and
+# what static output can serve of it
 node scripts/gallery-e2e.mjs node cloudflare vercel static --port 3331
+# the app's own server packages (a registry stand-in, a file: package, zod, a dynamic import) in
+# dist/server/package.json and in the vercel function, both run outside the app (3321)
+node scripts/server-deps-e2e.mjs node vercel cloudflare --port 3321

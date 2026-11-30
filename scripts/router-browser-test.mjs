@@ -1,9 +1,12 @@
-// Client router behavior test in a real browser (Chrome).
-// Runs in CI (browser job) and locally. Drives Chrome directly over CDP (no puppeteer), through
-// --remote-debugging-pipe: no debugging port to collide with, and a fresh profile directory per
-// run (CI runs this twice in a row; a fixed port and profile could still be held by the previous
-// Chrome while it shut down, and the new one then exposed no page target).
-// Usage: BASE=http://127.0.0.1:8233 node scripts/router-browser-test.mjs
+// Client router behavior in headless Chrome against a running examples/hello: lazy router load,
+// SPA navigation, Router Cache, loading / error boundaries, head and attribute swaps, page
+// scripts, scroll and fragments, View Transitions, intercepting slots, and raw HTML under CSP.
+// The CSP checks apply when the server sends a nonce policy (NOWAKI_CSP).
+// Drives Chrome directly over CDP (no puppeteer), through --remote-debugging-pipe: no debugging
+// port to collide with, and a fresh profile directory per run (CI's browser job runs this twice
+// in a row, without and with NOWAKI_CSP=enforce; a fixed port and profile could still be held by
+// the previous Chrome while it shut down, and the new one then exposed no page target).
+// Usage: BASE=http://127.0.0.1:8233 node scripts/router-browser-test.mjs (CHROME= sets the binary)
 // For an app built with nowaki.config `basePath`, put the base in BASE
 // (BASE=http://127.0.0.1:8233/app): the paths below are then checked under it.
 import { spawn } from "node:child_process";
@@ -141,7 +144,7 @@ try {
     return { path: location.pathname, h1: document.querySelector('h1')?.textContent || '', hasIslandRuntime: !!window.__nowakiRouter, same: window.__sameDoc === 1 };`);
   check(`SPA navigation swapped to /about (${JSON.stringify(afterAbout)})`, afterAbout.path === "/about" && /About/i.test(afterAbout.h1) && afterAbout.same);
 
-  // Router Cache: go back, then /about again. Fetch count doesn't grow
+  // Router Cache: go back, then /about again. The fetch count doesn't grow.
   await cdp.evalAsync(`history.back(); return true;`);
   await sleep(400);
   const fetchesBefore = await cdp.evalAsync(`
@@ -156,7 +159,7 @@ try {
     after.path === "/about" && after.fetches === fetchesBefore,
   );
 
-  // loading boundary
+  // Loading boundary.
   await cdp.evalAsync(`history.back(); return true;`);
   await sleep(400);
   await cdp.evalAsync(`window.__nav('/slow?ms=700'); return true;`);
@@ -169,10 +172,10 @@ try {
     return { hasSlow: !!document.querySelector('[data-testid="slow"]'), hasLoading: !!document.querySelector('[data-testid="loading"]') };`);
   check("slow page replaces the loading boundary once loaded", afterSlow.hasSlow && !afterSlow.hasLoading);
 
-  // error boundary: block the fetch -> fallback shown -> reset recovers
+  // Error boundary: a blocked fetch shows the fallback, and reset recovers.
   await cdp.evalAsync(`history.back(); return true;`);
   await sleep(400);
-  // The Router Cache would serve it, so block a different URL (?e=1 is uncached)
+  // The Router Cache would serve /about, so block a different URL (?e=1 is uncached).
   await cdp.send("Network.setBlockedURLs", { urls: ["*/about?e=1*", "*/about\\?e=1*", "*about?e=1*"] });
   await cdp.evalAsync(`window.__nav('/about?e=1'); return true;`);
   await sleep(700);
@@ -188,7 +191,7 @@ try {
     return { path: location.pathname + location.search, hasAbout: /About/i.test(document.querySelector('h1')?.textContent||'') };`);
   check("reset retries and recovers the page", afterReset.hasAbout);
 
-  // <head> styles and <html lang> follow the page on client navigation (and are dropped when leaving)
+  // <head> styles and <html lang> follow the page on client navigation (and are dropped when leaving).
   // A style injected at runtime (as CSS-in-JS libraries do) is outside the page's head region.
   await cdp.evalAsync(`const s = document.createElement('style'); s.id = 'runtime-css'; s.nonce = window.__nowakiNonce ?? ''; document.head.appendChild(s);
     window.__cspViolations = []; addEventListener('securitypolicyviolation', (e) => window.__cspViolations.push(e.violatedDirective + ' ' + e.blockedURI));
@@ -463,6 +466,36 @@ try {
   check("every <style> on screen has this document's nonce", await cdp.evalAsync(`return [...document.querySelectorAll('style')].every((s) => s.nonce === (window.__nowakiNonce ?? ''));`));
   const vtViolations = await cdp.evalAsync(`return window.__cspViolations;`);
   check(`no CSP violations through the View Transition navigations (${vtViolations.join(", ")})`, vtViolations.length === 0);
+
+  // Raw HTML (routes/raw-html.tsx): its inline <script> / <style> get no nonce, so under
+  // NOWAKI_CSP they stay blocked, on a full load and after a client navigation, while nonce() and
+  // Nowaki's own tags keep working. The injected <nowaki-island src> and #nowaki-runtime tag never
+  // make islands.js import anything from evil.invalid (with or without a CSP).
+  const rawState = () => cdp.evalAsync(`
+    const color = (id) => getComputedStyle(document.getElementById(id)).color;
+    return { csp: !!window.__nowakiNonce, ran: window.__rawRan ?? null, raw: color('raw-probe'), helper: color('helper-probe'),
+      fake: document.getElementById('raw-fake')?.nonce === window.__nowakiNonce, same: window.__sameDoc === 1,
+      hydrated: !!document.querySelector('nowaki-island[name="Counter"]')?.__nowakiHydrated };`);
+  const evilRequests = () => cdp.events.filter((e) => e.method === "Network.requestWillBeSent" && /evil\.invalid/.test(e.params?.request?.url ?? "")).length;
+  await cdp.load(BASE + "/raw-html");
+  await cdp.waitFor(`document.querySelector('nowaki-island[name="Counter"]')?.__nowakiHydrated`);
+  let raw = await rawState();
+  check(`raw HTML, full load: the page hydrates and nonce() styles apply (${JSON.stringify(raw)})`, raw.hydrated && raw.helper === "rgb(0, 128, 0)");
+  if (raw.csp) {
+    check(`raw HTML, full load: its inline script and style are blocked (${JSON.stringify(raw)})`, raw.ran === null && raw.raw !== "rgb(255, 0, 0)" && !raw.fake);
+  }
+  await cdp.load(BASE + "/");
+  await cdp.evalAsync(`
+    window.__nav = (href) => { const a=document.createElement('a'); a.href=href; a.textContent=href; document.body.appendChild(a); a.click(); };
+    window.__sameDoc = 1; window.__nav('/raw-html'); return true;`);
+  await cdp.waitFor(`document.getElementById('raw-title') && document.querySelector('nowaki-island[name="Counter"]')?.__nowakiHydrated`);
+  raw = await rawState();
+  check(`raw HTML, client navigation: swapped in, hydrated, nonce() styles apply (${JSON.stringify(raw)})`, raw.same && raw.hydrated && raw.helper === "rgb(0, 128, 0)");
+  if (raw.csp) {
+    check(`raw HTML, client navigation: its style is blocked and no tag gains the nonce (${JSON.stringify(raw)})`, raw.ran === null && raw.raw !== "rgb(255, 0, 0)" && !raw.fake);
+  }
+  await sleep(300);
+  check(`no injected island or router is fetched (${evilRequests()} requests to evil.invalid)`, evilRequests() === 0);
 
   // Under a basePath, a same-origin link outside it belongs to another app: a full load.
   if (P) {

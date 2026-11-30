@@ -2,25 +2,29 @@
 
 import { createSession } from "./session.mjs";
 import { withBase } from "./base-path.mjs";
+import { assertBufferedBodySize, contentLengthOverLimit } from "./body-read.mjs";
+import { FORM_BODY_LIMIT, isMultipartFormData, parseMultipartBody } from "./multipart.mjs";
+import { RequestBodyError } from "./request-body.mjs";
 
 export function makeContext(info) {
   const { url, params = {}, method = "GET", req } = info;
   // Callers may inject headers / readBody (Node: from req; Edge: from the Web Request).
   const reqHeaders = info.headers ?? req?.headers ?? {};
-  const readBodyFn = info.readBody ?? (() => readBodyNode(req));
+  const readBodyFn = info.readBody ?? ((limit = FORM_BODY_LIMIT) => readBodyNode(req, limit));
   const resHeaders = new Map();
   const setCookies = [];
 
-  // ISR Vary tracking: records the request headers / query this render depended on. start.rs folds
-  // them into the cache key, preventing cross-user leaks on header-dependent pages and eviction from query floods.
+  // ISR Vary tracking: records the request headers / query this render depended on. The
+  // `nowaki start` cache (start.rs) folds them into its key, so a header-dependent page is not
+  // served to the wrong user and a flood of query strings cannot evict other pages.
   const accessedHeaders = new Set();
   let queryAccessed = false;
   let reqAccessed = false; // touching raw req has unknown granularity, so treat as uncacheable ("*")
   const noteHeader = (name) => accessedHeaders.add(String(name).toLowerCase());
 
-  // Allowlisting accessors that expose the query misses inherited methods like toLocaleString,
-  // causing cross-user leaks. So anything outside QUERY_FREE counts as query-dependent (fail safe).
-  // Framework internals only use the raw info.url / .pathname, so only user-code accesses are recorded.
+  // An allowlist of the accessors that expose the query would miss inherited methods such as
+  // toLocaleString, so every property outside QUERY_FREE counts as reading the query (fail safe).
+  // Framework internals use the raw info.url, so only user code's reads are recorded.
   const QUERY_FREE = new Set([
     "pathname",
     "hostname",
@@ -48,12 +52,32 @@ export function makeContext(info) {
   let cookiesCache;
   let session;
 
+  // The request body, at most `limit` bytes (FORM_BODY_LIMIT for formData / bodyText / bodyJson,
+  // an endpoint's own cap for `__bodyText`): a Content-Length over it is refused (413) before
+  // anything is read, and a longer body while streaming. It is read once (a second formData() /
+  // bodyText() reuses it instead of waiting on an ended stream), capped while streaming at the
+  // first reader's limit; each reader then checks its own cap on the bytes. Touching it makes the
+  // render depend on the body, so no shared ISR cache (prevents per-user mixups).
+  let bodyPromise = null;
+  const readBody = async (limit = FORM_BODY_LIMIT) => {
+    reqAccessed = true;
+    if (contentLengthOverLimit(reqHeaders, limit)) {
+      discardUnreadBody(req);
+      throw new RequestBodyError(`request body exceeds ${limit} byte limit`, { status: 413 });
+    }
+    // Started synchronously, so the Node stream listeners are attached before any data event.
+    bodyPromise ??= (async () => readBodyFn(limit))();
+    return assertBufferedBodySize(await bodyPromise, limit);
+  };
+
   const ctx = {
     url: urlProxy,
     params,
     method,
     // The request's locale with i18n configured (handler.mjs `localizedRequest`), else undefined.
     locale: info.locale,
+    // The path routing used (handler.mjs passes it): without basePath and the locale prefix.
+    routePath: info.routePath ?? url.pathname,
     // Header/query access through raw req (Node IncomingMessage) can't be tracked, so
     // touching it counts as "depends on everything" and disables the ISR cache (prevents per-user leaks).
     get req() {
@@ -84,7 +108,8 @@ export function makeContext(info) {
     actionData: undefined,
     state: {}, // arbitrary data middleware passes to loaders/pages
 
-    // handler.mjs puts this in the ISR response header. "*" means no_cache on the Rust side.
+    // handler.mjs sends this to the Rust front in the ISR vary headers. "*" makes the `nowaki start`
+    // cache skip the page.
     __vary() {
       const headers = reqAccessed ? ["*"] : [...accessedHeaders];
       return { query: queryAccessed, headers };
@@ -95,18 +120,19 @@ export function makeContext(info) {
       return reqHeaders[String(name).toLowerCase()];
     },
     async formData() {
-      reqAccessed = true; // depends on body/Content-Type → no shared ISR cache (prevents per-user mixups)
-      const buf = await readBodyFn();
-      return parseFormBody(buf, reqHeaders["content-type"] ?? "");
+      return await parseFormBody(await readBody(), reqHeaders["content-type"] ?? "");
     },
     async bodyText() {
-      reqAccessed = true;
-      return decodeBody(await readBodyFn());
+      return decodeBody(await readBody());
     },
     async bodyJson() {
-      reqAccessed = true;
-      const s = decodeBody(await readBodyFn());
+      const s = decodeBody(await readBody());
       return s ? JSON.parse(s) : null;
+    },
+    // Internal: the body as text under an endpoint's own byte cap, enforced while streaming
+    // (server functions, live events, the revalidate endpoint). Throws a 413 RequestBodyError.
+    async __bodyText(limit) {
+      return decodeBody(await readBody(limit));
     },
 
     status(code) {
@@ -157,7 +183,8 @@ function result(status, contentType, body, extra) {
 }
 
 function parseCookies(header) {
-  const out = {};
+  // No prototype: `ctx.cookies.constructor` / `__proto__` are not cookies the request sent.
+  const out = Object.create(null);
   for (const part of String(header).split(";")) {
     const i = part.indexOf("=");
     if (i < 0) continue;
@@ -186,13 +213,43 @@ function serializeCookie(name, value, opts) {
   return s;
 }
 
-function readBodyNode(req) {
+// Oversized Content-Length: drain the socket without destroying it so the 413 can still be sent.
+function discardUnreadBody(req) {
+  if (req && typeof req.resume === "function") req.resume();
+}
+
+function abortUnreadBody(req) {
+  if (req && typeof req.destroy === "function") req.destroy();
+  else discardUnreadBody(req);
+}
+
+function readBodyNode(req, maxBytes) {
   return new Promise((resolve, reject) => {
     if (!req || typeof req.on !== "function") return resolve(new Uint8Array(0));
     const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
+    let total = 0;
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    const finish = (buf) => {
+      if (settled) return;
+      settled = true;
+      resolve(buf);
+    };
+    req.on("data", (c) => {
+      total += c.length;
+      if (maxBytes !== undefined && total > maxBytes) {
+        abortUnreadBody(req);
+        fail(new RequestBodyError(`request body exceeds ${maxBytes} byte limit`, { status: 413 }));
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => finish(Buffer.concat(chunks)));
+    req.on("error", fail);
   });
 }
 
@@ -202,10 +259,15 @@ function decodeBody(buf) {
   return new TextDecoder().decode(buf);
 }
 
-function parseFormBody(buf, contentType) {
-  const text = decodeBody(buf);
-  if (contentType.includes("multipart/form-data")) {
-    throw new Error("multipart/form-data is not supported yet (use urlencoded)");
+function formDataFromUrlencoded(buf) {
+  const form = new FormData();
+  for (const [key, value] of new URLSearchParams(decodeBody(buf))) form.append(key, value);
+  return form;
+}
+
+async function parseFormBody(buf, contentType) {
+  if (isMultipartFormData(contentType)) {
+    return parseMultipartBody(buf, contentType);
   }
-  return new URLSearchParams(text);
+  return formDataFromUrlencoded(buf);
 }

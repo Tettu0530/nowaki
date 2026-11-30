@@ -1,8 +1,16 @@
-//! Production build: walks the client module graph, transforms + minifies, and
-//! writes content-hashed ESM to dist/client/.
-//! Per island, app modules used only by that island are concatenated into one scope
-//! (scope hoisting, chunk.rs). node_modules/shared/css/asset become separate chunks,
-//! shared and deduped. Modules that can't be concatenated fall back to unbundled emit.
+//! Production build.
+//!
+//! The client build walks the client module graph from its entries (the islands runtime, the
+//! lazy SPA router, every island, the live runtime when there are live islands, and page
+//! scripts), transforms and minifies each module, and writes content-hashed ESM, route CSS,
+//! `manifest.json`, and precompressed siblings to `dist/client/`. Per island, app modules used
+//! only by that island are concatenated into one scope (scope hoisting, `chunk.rs`); package,
+//! shared, CSS, and asset modules become separate chunks, shared and deduped. Modules that can't
+//! be concatenated fall back to unbundled emit.
+//!
+//! The server build transforms the app's server graph for SSR (not minified) into
+//! `dist/server/`, with `functions.json` for server functions and `server-deps.json` for the npm
+//! packages that graph imports (the deploy adapters ship them).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -22,27 +30,36 @@ use crate::NowakiCore;
 /// What `manifest.json` says, kept in memory for the route JS report (`budget.rs`).
 #[derive(Debug, Default, Clone)]
 pub struct ClientInfo {
+    /// The islands runtime chunk, when `@nowaki-dev/runtime` is installed.
     pub runtime: Option<String>,
-    /// island name → chunk file
+    /// Island name → chunk file.
     pub islands: HashMap<String, String>,
+    /// Names of the live islands (they have no client chunk).
     pub live_islands: Vec<String>,
+    /// The live runtime chunk, when there are live islands.
     pub live_runtime: Option<String>,
-    /// chunk → the chunks it preloads
+    /// Entry chunk (runtime or island) → the chunks it preloads.
     pub preload: HashMap<String, Vec<String>>,
 }
 
+/// What a build wrote, for the CLI's summary.
 pub struct BuildReport {
+    /// Client modules emitted (chunks, asset modules, style modules).
     pub modules: usize,
+    /// Client islands (live islands excluded).
     pub islands: usize,
+    /// Server modules written (0 until [`build_server`] runs).
     pub server_modules: usize,
+    /// The client output directory (`dist/client`).
     pub out_dir: PathBuf,
-    /// Total input/output bytes of image optimization (for reporting savings).
+    /// Total input bytes of the images the client build optimized or resized.
     pub asset_in: u64,
+    /// Total output bytes of those images (for reporting savings).
     pub asset_out: u64,
 }
 
-/// Walks the graph from the entries (islands runtime + islands/),
-/// writes to dist/client/, and writes manifest.json.
+/// Walks the graph from the client entries (islands runtime, SPA router, islands, live runtime,
+/// page scripts), writes to dist/client/, and writes manifest.json.
 /// Also returns an "asset absolute path → served URL" map (shared with the server build).
 pub fn build_client(
     core: &NowakiCore,
@@ -65,8 +82,9 @@ pub fn build_client_with_info(
 
     let mut ctx = EmitCtx::default();
 
-    // Entry 1: the eager client runtime (islands.js = hydration only).
-    // Only pages with islands load it. The SPA router is excluded to keep first-load minimal.
+    // The eager client runtime (islands.js: hydration only). Pages with client islands load it
+    // (so do streaming pages and pages with an intercepting slot). The SPA router is a separate
+    // chunk to keep the first load small.
     let runtime = core
         .root
         .join("node_modules/@nowaki-dev/runtime/client/islands.js");
@@ -87,7 +105,7 @@ pub fn build_client_with_info(
         None
     };
 
-    // Entries 2..: each component under islands/.
+    // Each component under islands/.
     let mut islands: Vec<(String, String)> = Vec::new();
     let mut live_islands: Vec<String> = Vec::new();
     let islands_dir = core.root.join("islands");
@@ -103,11 +121,7 @@ pub fn build_client_with_info(
         };
         let mut entries: Vec<PathBuf> = Vec::new();
         for p in all {
-            let name = p
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("island")
-                .to_string();
+            let name = island_name(&p)?;
             if is_live_island(core, &p) {
                 live_islands.push(name); // no client chunk
             } else {
@@ -115,7 +129,7 @@ pub fn build_client_with_info(
             }
         }
 
-        // Compute each island's reachable app set and count sharing (reached from multiple islands).
+        // Each island's reachable app modules, and how many islands reach each module.
         let reach: Vec<(PathBuf, HashSet<PathBuf>)> = entries
             .iter()
             .map(|e| (e.clone(), crate::chunk::collect_app_modules(core, e)))
@@ -128,11 +142,7 @@ pub fn build_client_with_info(
         }
 
         for (island, set) in &reach {
-            let name = island
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .unwrap_or("island")
-                .to_string();
+            let name = island_name(island)?;
             ctx.entry = Some(island.clone());
             let out = emit_island(core, island, set, &app_count, &client_dir, &mut ctx)?;
             islands.push((name, out));
@@ -165,40 +175,23 @@ pub fn build_client_with_info(
         live_runtime_out.as_deref(),
         &ctx.deps,
     );
-    // `"routeCss": { "routes/x.js": ["site.1a2b3c4d.css"] }`, added before the closing brace.
-    let fields: Vec<String> = route_css
+    // `"routeCss": { "routes/x.js": ["site.1a2b3c4d.css"] }`; `"routeScripts"` the same per module
+    // (route or layout; the runtime merges a page's layouts), and `"scriptPreload"`: each
+    // script's transitive chunks.
+    let script_files: BTreeSet<&String> = route_scripts.values().flatten().collect();
+    let script_preload: serde_json::Map<String, serde_json::Value> = script_files
         .iter()
-        .map(|(k, v)| {
-            let files: Vec<String> = v.iter().map(|f| format!("\"{f}\"")).collect();
-            format!("    {}: [{}]", crate::css::js_string(k), files.join(", "))
+        .map(|f| {
+            (
+                (*f).clone(),
+                serde_json::json!(transitive_deps(f, &ctx.deps)),
+            )
         })
         .collect();
-    let close = manifest.rfind('}').expect("manifest is an object");
-    manifest.truncate(close);
-    let trimmed = manifest.trim_end().to_string();
-    // `"routeScripts": { "routes/x.js": ["hero.1a2b3c4d.js"] }` per module (route or layout; the
-    // runtime merges a page's layouts), and `"scriptPreload"`: each script's transitive chunks.
-    let js_list = |v: &[String]| {
-        v.iter()
-            .map(|f| format!("\"{f}\""))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let script_fields: Vec<String> = route_scripts
-        .iter()
-        .map(|(k, v)| format!("    {}: [{}]", crate::css::js_string(k), js_list(v)))
-        .collect();
-    let script_files: BTreeSet<&String> = route_scripts.values().flatten().collect();
-    let script_preload: Vec<String> = script_files
-        .iter()
-        .map(|f| format!("    \"{f}\": [{}]", js_list(&transitive_deps(f, &ctx.deps))))
-        .collect();
-    manifest = format!(
-        "{trimmed},\n  \"routeCss\": {{\n{}\n  }},\n  \"routeScripts\": {{\n{}\n  }},\n  \"scriptPreload\": {{\n{}\n  }}\n}}\n",
-        fields.join(",\n"),
-        script_fields.join(",\n"),
-        script_preload.join(",\n")
-    );
+    manifest["routeCss"] = serde_json::json!(route_css);
+    manifest["routeScripts"] = serde_json::json!(route_scripts);
+    manifest["scriptPreload"] = serde_json::Value::Object(script_preload);
+    let manifest = serde_json::to_string_pretty(&manifest)? + "\n";
     fs::write(client_dir.join("manifest.json"), manifest)?;
     // `.gz` / `.br` siblings: `nowaki start` serves them by Accept-Encoding, and most static hosts
     // pick them up too.
@@ -230,8 +223,6 @@ pub fn build_client_with_info(
     ))
 }
 
-/// Server build: transforms routes/ and islands/ in SSR mode and
-/// writes them to dist/server/ as ESM that Node can run directly.
 /// Empties `dir`, keeping the directory itself. Windows can't remove a directory that is some
 /// process's working directory (e.g. a server started from dist/server), but its files are fine.
 pub fn clear_dir(dir: &Path) -> Result<()> {
@@ -270,6 +261,9 @@ fn build_route_scripts(
         else {
             continue;
         };
+        if let Some(msg) = crate::routes::removed_convention(&rel) {
+            anyhow::bail!(msg);
+        }
         let Some(stem) = crate::routes::stem_from_rel(&rel) else {
             continue;
         };
@@ -303,8 +297,12 @@ fn build_route_scripts(
     Ok(out)
 }
 
-/// Rewrites .tsx/.ts/.jsx in relative imports to .js (bare imports are left to Node resolution).
-/// Returns the number of output modules.
+/// Server build: transforms the app's server graph (routes/, islands/, components/, lib/,
+/// actions/, content/, env.ts, session.ts, and every app module they import) in SSR mode and
+/// writes it to dist/server/ as ESM that Node can run directly. Relative imports of TS and other
+/// compiled extensions become `.js`; bare imports are left to Node resolution, and the packages
+/// they name are listed in `server-deps.json`. `assets` is the client build's asset map. Returns
+/// the number of output modules.
 pub fn build_server(
     core: &NowakiCore,
     dist: &Path,
@@ -378,8 +376,9 @@ pub fn build_server(
         asset_base: core.asset_base(),
         urls: Mutex::new(assets.clone()),
     };
-    // Server modules are independent (no naming dependencies), so transform them in parallel with rayon.
-    let results: Vec<Result<(PathBuf, String)>> = files
+    // Server modules are independent (no naming dependencies), so they are transformed in
+    // parallel.
+    let results: Vec<Result<(PathBuf, String, Vec<String>)>> = files
         .par_iter()
         .map(|path| {
             let rel = path
@@ -387,14 +386,17 @@ pub fn build_server(
                 .with_context(|| format!("failed to relativize: {}", path.display()))?;
             let out_path = server_dir.join(with_js_ext(rel));
             let source = core.read_source(path)?;
-            let code = transform_for_server(path, &out_path, &source, core, &server_assets)?;
-            Ok((out_path, code))
+            let (code, packages) =
+                transform_for_server(path, &out_path, &source, core, &server_assets)?;
+            Ok((out_path, code, packages))
         })
         .collect();
 
     let mut count = 0;
+    let mut packages: BTreeSet<String> = BTreeSet::new();
     for r in results {
-        let (out_path, code) = r?;
+        let (out_path, code, imported) = r?;
+        packages.extend(imported);
         if let Some(parent) = out_path.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -413,6 +415,13 @@ pub fn build_server(
     // The runtime dispatches via this id→{module,export} (the client can't call arbitrary exports).
     // Kept out of the client manifest (so the server's file layout isn't exposed).
     write_server_functions(core, &server_dir)?;
+    // The npm packages the server code imports (bare specifiers, Node built-ins excluded): the
+    // node / bun / deno adapters list them in dist/server/package.json and the vercel adapter
+    // copies them into its function. A JSON array of package names, sorted.
+    fs::write(
+        server_dir.join("server-deps.json"),
+        serde_json::to_string_pretty(&packages)? + "\n",
+    )?;
     // With env.ts the server validates only its server variables at startup; the public ones are
     // the values this build inlined, so server and client agree.
     if crate::env::env_file(&core.root).is_some() {
@@ -432,7 +441,8 @@ fn is_app_json(core: &NowakiCore, abs: &Path) -> bool {
         && !abs.components().any(|c| c.as_os_str() == "node_modules")
 }
 
-/// Generates dist/server/functions.json. module is a .js path relative to serverDir.
+/// Writes dist/server/functions.json: server function id → `module` (a `.js` path relative to
+/// dist/server) and `export`.
 fn write_server_functions(core: &NowakiCore, server_dir: &Path) -> Result<()> {
     let found =
         crate::server_fn::discover(core, &["routes", "islands", "components", "lib", "actions"]);
@@ -457,8 +467,6 @@ fn with_js_suffix(rel: &str) -> String {
     }
 }
 
-/// SSR transform: TS stripping + JSX (automatic, preact) + relative imports to .js.
-/// Not minified (keeps SSR stack traces readable).
 /// Asset URLs for the server build: the client build's, plus assets that only server modules
 /// import, which are emitted to dist/client on first use (rayon threads share this).
 struct ServerAssets {
@@ -501,6 +509,7 @@ impl ServerAssets {
         Ok(code)
     }
 
+    /// The served URL of asset `abs`, emitting it into dist/client on first use.
     fn url_for(&self, abs: &Path) -> Result<String> {
         let mut urls = self.urls.lock().unwrap();
         if let Some(url) = urls.get(abs) {
@@ -513,13 +522,17 @@ impl ServerAssets {
     }
 }
 
+/// SSR transform: TS stripping, JSX (automatic runtime, Preact), client defines, and import
+/// rewrites (virtual modules, CSS, assets, `?image`, relative imports to `.js`). Not minified, so
+/// the inline source map is exact and SSR stack traces stay readable. Also returns the npm packages
+/// the emitted module imports (see [`package_of`]).
 fn transform_for_server(
     path: &Path,
     out_path: &Path,
     source: &str,
     core: &NowakiCore,
     assets: &ServerAssets,
-) -> Result<String> {
+) -> Result<(String, Vec<String>)> {
     let allocator = Allocator::default();
     let mut program = crate::transform::parse_program(
         &allocator,
@@ -555,7 +568,7 @@ fn transform_for_server(
             lit.raw = None;
             spec = aliased;
         }
-        // Inline virtual modules as data: (assumed self-contained ESM).
+        // Inline virtual modules as `data:` URLs (assumed self-contained ESM).
         if !spec.starts_with('.') && !spec.starts_with('/') && !spec.contains("://") {
             if let Some(data) = core.virtual_ssr_module(dir, spec) {
                 lit.value = allocator.alloc_str(&data).into();
@@ -640,10 +653,25 @@ fn transform_for_server(
         }
     }
     // `import("./x.ts")` must load the emitted `./x.js` too (build_server emits its target).
-    DynamicImportSpecs {
+    let mut dynamic = DynamicImportSpecs {
         allocator: &allocator,
+        packages: Vec::new(),
+    };
+    dynamic.visit_program(&mut program);
+    // What's left bare after the rewrites above is what Node resolves from node_modules. Type-only
+    // imports are gone by now (the TS transform dropped them).
+    let mut packages = dynamic.packages;
+    for stmt in &program.body {
+        let lit = match stmt {
+            Statement::ImportDeclaration(d) => &d.source,
+            Statement::ExportFromDeclaration(d) => &d.source,
+            Statement::ExportAllDeclaration(d) => &d.source,
+            _ => continue,
+        };
+        if let Some(name) = lit.value.as_str().and_then(package_of) {
+            packages.push(name.to_string());
+        }
     }
-    .visit_program(&mut program);
 
     // SSR isn't minified, so the inline source map is exact (for node --enable-source-maps).
     let ret = Codegen::new()
@@ -658,13 +686,87 @@ fn transform_for_server(
         code.push_str(&map.to_data_url());
         code.push('\n');
     }
-    Ok(code)
+    Ok((code, packages))
+}
+
+/// Node's built-in modules, imported without the `node:` prefix (`fs`, `fs/promises`, …).
+const NODE_BUILTINS: &[&str] = &[
+    "assert",
+    "async_hooks",
+    "buffer",
+    "child_process",
+    "cluster",
+    "console",
+    "constants",
+    "crypto",
+    "dgram",
+    "diagnostics_channel",
+    "dns",
+    "domain",
+    "events",
+    "fs",
+    "http",
+    "http2",
+    "https",
+    "inspector",
+    "module",
+    "net",
+    "os",
+    "path",
+    "perf_hooks",
+    "process",
+    "punycode",
+    "querystring",
+    "readline",
+    "repl",
+    "stream",
+    "string_decoder",
+    "sys",
+    "timers",
+    "tls",
+    "trace_events",
+    "tty",
+    "url",
+    "util",
+    "v8",
+    "vm",
+    "wasi",
+    "worker_threads",
+    "zlib",
+];
+
+/// The npm package a bare import specifier loads (`zod` → `zod`, `@a/b/c` → `@a/b`,
+/// `preact/hooks` → `preact`). None for anything else: relative and absolute paths, `#imports`,
+/// URLs and other `scheme:` specifiers (`node:`, `data:`, `bun:`, `npm:`), and Node built-ins.
+fn package_of(spec: &str) -> Option<&str> {
+    if spec.is_empty()
+        || spec.starts_with(['.', '/', '\\', '#'])
+        || spec.contains(':')
+        || spec.contains('\\')
+    {
+        return None;
+    }
+    let end = if spec.starts_with('@') {
+        let slash = spec.find('/')?;
+        match spec[slash + 1..].find('/') {
+            Some(i) => slash + 1 + i,
+            None => spec.len(),
+        }
+    } else {
+        spec.find('/').unwrap_or(spec.len())
+    };
+    let name = &spec[..end];
+    if name.ends_with('/') || name == "@" || NODE_BUILTINS.contains(&name) {
+        return None;
+    }
+    Some(name)
 }
 
 /// Rewrites string-literal `import()` specifiers the way static imports are (React packages →
-/// preact/compat, TS extension → .js).
+/// preact/compat, TS extension → .js), and collects the packages they load.
 struct DynamicImportSpecs<'a> {
     allocator: &'a Allocator,
+    packages: Vec<String>,
 }
 
 impl<'a> VisitMut<'a> for DynamicImportSpecs<'a> {
@@ -681,6 +783,9 @@ impl<'a> VisitMut<'a> for DynamicImportSpecs<'a> {
                 lit.value = self.allocator.alloc_str(&rewritten).into();
                 lit.raw = None;
             }
+            if let Some(name) = lit.value.as_str().and_then(package_of) {
+                self.packages.push(name.to_string());
+            }
         }
         walk_mut::walk_import_expression(self, it);
     }
@@ -693,7 +798,7 @@ fn rewrite_server_spec(spec: &str) -> Option<String> {
         return None;
     }
     if spec.ends_with(".css") {
-        // CSS is client-only
+        // Reached only by `import()`: static CSS imports are handled in `transform_for_server`.
         return Some(crate::css::CSS_NOOP_SPECIFIER.to_string());
     }
     for ext in [".tsx", ".jsx", ".ts", ".tsrx", ".mdx", ".mdoc", ".mjs"] {
@@ -725,14 +830,15 @@ fn walk_files(dir: &Path) -> Result<Vec<PathBuf>> {
 #[derive(Default)]
 struct EmitCtx {
     emitted: HashMap<PathBuf, String>,
-    /// Modules currently on the DFS stack (for cycle detection)
+    /// Modules currently on the DFS stack (for cycle detection).
     visiting: HashSet<PathBuf>,
+    /// Asset path → served URL (for `?image`, the module code), shared with the server build.
     assets: HashMap<PathBuf, String>,
-    /// Provisional pre-rewrite file names used for cycles
+    /// Provisional pre-rewrite file names used for cycles.
     provisional: HashMap<PathBuf, String>,
-    /// Modules found to be part of a cycle (their provisional name becomes final)
+    /// Modules found to be part of a cycle (their provisional name becomes final).
     cyclic: HashSet<PathBuf>,
-    /// Output file name → output file names of direct deps (for computing preload chains)
+    /// Output file name → output file names of direct deps (for computing preload chains).
     deps: HashMap<String, Vec<String>>,
     asset_in: u64,
     asset_out: u64,
@@ -776,8 +882,9 @@ fn client_source_name(root: &Path, path: &Path) -> PathBuf {
 }
 
 /// Emits one module (after processing its deps) and returns the output file name.
-/// Acyclic modules are named by the hash of their final content (correct for immutable caching). Cycles
-/// fall back to a provisional name from the pre-rewrite hash (still post-order DFS).
+/// Acyclic modules are named by the hash of their final content (correct for immutable
+/// caching). Cycles fall back to a provisional name from the pre-rewrite hash (still post-order
+/// DFS).
 fn emit(core: &NowakiCore, abs: &Path, out_dir: &Path, ctx: &mut EmitCtx) -> Result<String> {
     if let Some(name) = ctx.emitted.get(abs) {
         return Ok(name.clone());
@@ -833,7 +940,8 @@ fn emit(core: &NowakiCore, abs: &Path, out_dir: &Path, ctx: &mut EmitCtx) -> Res
         ctx.emitted.insert(abs.to_path_buf(), mod_name.clone());
         return Ok(mod_name);
     }
-    // .css becomes a <style>-injecting JS shim; *.module.css is scoped + exports a class name map (no deps).
+    // .css becomes a <style>-injecting JS shim; *.module.css is scoped and exports a class name
+    // map (no deps).
     if crate::css::is_css(abs) {
         let css = core.read_css(abs)?;
         let id = crate::css::css_scope_id(&core.root, abs);
@@ -951,9 +1059,10 @@ fn client_import_chain(core: &NowakiCore, from: &Path, target: &Path) -> Vec<Pat
     vec![from.to_path_buf(), target.to_path_buf()]
 }
 
-/// Scope-hoists an island into one chunk. Concatenated: the island itself + concatenable
-/// app modules used only by that island. External deps (node_modules/shared/css/asset) become
-/// separate chunks via emit(), linked by ESM imports. Falls back to unbundled emit if concatenation fails.
+/// Scope-hoists an island into one chunk: the island itself and the concatenable app modules
+/// used only by that island. External deps (packages, shared app modules, CSS, assets) become
+/// separate chunks through `emit`, linked by ESM imports. Falls back to unbundled emit if
+/// concatenation fails.
 fn emit_island(
     core: &NowakiCore,
     island: &Path,
@@ -962,7 +1071,8 @@ fn emit_island(
     out_dir: &Path,
     ctx: &mut EmitCtx,
 ) -> Result<String> {
-    // Hoisting would drop what it can't concatenate (e.g. `import * as`), so such islands stay unbundled.
+    // Hoisting would drop what it can't concatenate (e.g. `import * as`), so such islands stay
+    // unbundled.
     if crate::chunk::needs_fallback(core, island) {
         return emit(core, island, out_dir, ctx);
     }
@@ -1005,7 +1115,7 @@ fn emit_island(
                 code.push_str(&format!("\n//# sourceMappingURL={map_name}\n"));
             }
             fs::write(out_dir.join(&filename), &code)?;
-            // Record direct deps only (render_manifest walks the transitive ones)
+            // Record direct deps only (render_manifest walks the transitive ones).
             let mut deps: Vec<String> = external_name.values().cloned().collect();
             deps.sort();
             ctx.deps.insert(filename.clone(), deps);
@@ -1014,6 +1124,31 @@ fn emit_island(
         }
         Err(_) => emit(core, island, out_dir, ctx),
     }
+}
+
+/// The island name of `path` under islands/: its file stem. The name goes into the page as
+/// `<nowaki-island name="…">` (HTML-escaped) and the renderer reads it back from the markup to find
+/// the island in manifest.json, so a character HTML escapes (`"`, `&`, `<`) would not
+/// match, and `\` is a path separator on Windows. Such names are an error rather than an island
+/// that silently loses its preload.
+fn island_name(path: &Path) -> Result<String> {
+    let name = path.file_stem().and_then(|s| s.to_str()).ok_or_else(|| {
+        anyhow!(
+            "island file name is not valid UTF-8: {}. Rename the file.",
+            path.display()
+        )
+    })?;
+    if let Some(c) = name
+        .chars()
+        .find(|c| matches!(c, '"' | '&' | '<' | '\\') || c.is_control())
+    {
+        return Err(anyhow!(
+            "island file name {:?} contains {c:?}, which an island name can't: islands/{} (rename it; letters, digits, `_`, `-` and `.` are safe)",
+            name,
+            path.file_name().map(|f| f.to_string_lossy()).unwrap_or_default()
+        ));
+    }
+    Ok(name.to_string())
 }
 
 /// The file stem of `path` as an output name part (see [`sanitize_name`]); `fallback` when it has
@@ -1049,12 +1184,13 @@ pub fn sanitize_name(stem: &str) -> String {
     out
 }
 
-/// Optimizes an asset and writes it under a content-hashed name. Returns (name, bytes in, bytes out).
+/// Optimizes an asset and writes it under a content-hashed name. Returns (name, bytes in, bytes
+/// out).
 fn write_asset(abs: &Path, out_dir: &Path) -> Result<(String, u64, u64)> {
     let raw = fs::read(abs).with_context(|| format!("failed to read: {}", abs.display()))?;
     let ext = abs.extension().and_then(|e| e.to_str()).unwrap_or("bin");
     let stem = output_stem(abs, "asset");
-    let (bytes, out_ext) = crate::asset::optimize(&raw, ext, &crate::asset::Transform::default());
+    let (bytes, out_ext) = crate::asset::optimize(&raw, ext);
     let hash = xxh3_64(&bytes) as u32;
     let name = format!("{stem}.{hash:08x}.{out_ext}");
     fs::create_dir_all(out_dir)?;
@@ -1062,7 +1198,7 @@ fn write_asset(abs: &Path, out_dir: &Path) -> Result<(String, u64, u64)> {
     Ok((name, raw.len() as u64, bytes.len() as u64))
 }
 
-/// Returns a chunk's transitive deps (excluding itself, deduped). For preload chains.
+/// A chunk's transitive deps (excluding itself, deduped, sorted), for preload chains.
 fn transitive_deps(entry: &str, deps: &HashMap<String, Vec<String>>) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -1080,6 +1216,7 @@ fn transitive_deps(entry: &str, deps: &HashMap<String, Vec<String>>) -> Vec<Stri
     out
 }
 
+/// A client module after `transform_for_bundle`, before its deps are named.
 struct BundleModule {
     code: String,
     deps: Vec<DepRef>,
@@ -1087,14 +1224,15 @@ struct BundleModule {
     map: Option<String>,
 }
 
+/// An import whose specifier was replaced by `placeholder`.
 struct DepRef {
     placeholder: String,
     abs_path: PathBuf,
 }
 
-/// TS type stripping + JSX (automatic, preact) + minify codegen.
-/// Import specifiers are replaced with unique placeholders; resolved absolute paths go into deps.
-/// (The caller later replaces placeholders with the deps' hashed names.)
+/// TS type stripping, JSX (automatic runtime, Preact), client defines, and minified codegen.
+/// Import specifiers are replaced with unique placeholders and the resolved absolute paths go into
+/// `deps`; the caller later replaces the placeholders with the deps' hashed names.
 fn transform_for_bundle(path: &Path, source: &str, core: &NowakiCore) -> Result<BundleModule> {
     let allocator = Allocator::default();
     let mut program = crate::transform::parse_program(
@@ -1161,7 +1299,8 @@ fn transform_for_bundle(path: &Path, source: &str, core: &NowakiCore) -> Result<
         });
     }
 
-    // Make sources root-relative; never expose absolute paths, including out-of-root deps (pnpm store).
+    // Make sources root-relative; never expose absolute paths, including out-of-root deps (pnpm
+    // store).
     let rel = client_source_name(&core.root, path);
     // Only import sources were rewritten since minifying, so the scoping still matches.
     let ret = Codegen::new()
@@ -1177,16 +1316,18 @@ fn transform_for_bundle(path: &Path, source: &str, core: &NowakiCore) -> Result<
     })
 }
 
-/// Whether it exports `live` (read from the AST, after read_source, so .tsrx is already compiled).
+/// Whether the island exports `live` (read from the AST after `read_source`, so `.tsrx` is
+/// already compiled).
 fn is_live_island(core: &NowakiCore, abs: &Path) -> bool {
     core.read_source(abs)
         .map(|s| crate::live_hint::exports_live(abs, &s))
         .unwrap_or(false)
 }
 
-/// Generates manifest.json by hand (no serde, to avoid extra deps; file names are ascii only).
-/// `preload`: each entry chunk → its transitive dep chunks. To avoid request waterfalls,
-/// pages `<link rel=modulepreload>` the island chunk and all its deps at once.
+/// Generates the first fields of manifest.json as text (the caller appends `routeCss`,
+/// `routeScripts`, and `scriptPreload`). Chunk file names are sanitized ASCII; island names are
+/// written unescaped. `preload`: each entry chunk → its transitive dep chunks. To avoid request
+/// waterfalls, pages `<link rel=modulepreload>` the island chunk and all its deps at once.
 fn render_manifest(
     runtime: Option<&str>,
     router_runtime: Option<&str>,
@@ -1194,64 +1335,33 @@ fn render_manifest(
     live_islands: &[String],
     live_runtime: Option<&str>,
     deps: &HashMap<String, Vec<String>>,
-) -> String {
-    let runtime_field = match runtime {
-        Some(r) => format!("\"{r}\""),
-        None => "null".to_string(),
-    };
-    // routerRuntime is a lazy chunk. Not in preload (keeps first-load minimal).
-    let router_runtime_field = match router_runtime {
-        Some(r) => format!("\"{r}\""),
-        None => "null".to_string(),
-    };
-    let live_runtime_field = match live_runtime {
-        Some(r) => format!("\"{r}\""),
-        None => "null".to_string(),
-    };
-    let live_islands_field = live_islands
-        .iter()
-        .map(|n| format!("\"{n}\""))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let island_fields: Vec<String> = islands
-        .iter()
-        .map(|(name, file)| format!("    \"{name}\": \"{file}\""))
-        .collect();
-
+) -> serde_json::Value {
+    use serde_json::{json, Map, Value};
     // Write the transitive deps of entry chunks (runtime + each island + lazy router) to preload.
-    // Router deps are recorded too, but the HTML doesn't preload the router (it's lazy-loaded).
-    // Benchmarks use this dep list to exclude "lazy chunks" from first-load.
-    let mut entries: Vec<&str> = Vec::new();
-    let mut seen = HashSet::new();
-    if let Some(r) = runtime {
-        if seen.insert(r) {
-            entries.push(r);
+    // routerRuntime is a lazy chunk: its deps are recorded, but the HTML doesn't preload it.
+    // Benchmarks use this dep list to exclude lazy chunks from the first load.
+    let mut preload = Map::new();
+    let entries = runtime
+        .into_iter()
+        .chain(router_runtime)
+        .chain(islands.iter().map(|(_, file)| file.as_str()));
+    for entry in entries {
+        if !preload.contains_key(entry) {
+            preload.insert(entry.to_string(), json!(transitive_deps(entry, deps)));
         }
     }
-    if let Some(r) = router_runtime {
-        if seen.insert(r) {
-            entries.push(r);
-        }
-    }
-    for (_, file) in islands {
-        if seen.insert(file.as_str()) {
-            entries.push(file);
-        }
-    }
-    let preload_fields: Vec<String> = entries
+    let islands: Map<String, Value> = islands
         .iter()
-        .map(|entry| {
-            let chain = transitive_deps(entry, deps);
-            let arr: Vec<String> = chain.iter().map(|c| format!("\"{c}\"")).collect();
-            format!("    \"{entry}\": [{}]", arr.join(", "))
-        })
+        .map(|(name, file)| (name.clone(), json!(file)))
         .collect();
-
-    format!(
-        "{{\n  \"runtime\": {runtime_field},\n  \"routerRuntime\": {router_runtime_field},\n  \"liveRuntime\": {live_runtime_field},\n  \"liveIslands\": [{live_islands_field}],\n  \"islands\": {{\n{}\n  }},\n  \"preload\": {{\n{}\n  }}\n}}\n",
-        island_fields.join(",\n"),
-        preload_fields.join(",\n")
-    )
+    json!({
+        "runtime": runtime,
+        "routerRuntime": router_runtime,
+        "liveRuntime": live_runtime,
+        "liveIslands": live_islands,
+        "islands": islands,
+        "preload": preload,
+    })
 }
 
 #[cfg(test)]
@@ -1281,5 +1391,79 @@ mod tests {
             name("/app/lib/db.ts", "/elsewhere/server/lib/db.js"),
             "../../../app/lib/db.ts"
         );
+    }
+
+    #[test]
+    fn manifest_is_json_whatever_the_island_names() {
+        let deps = std::collections::HashMap::from([(
+            "it's.1.js".to_string(),
+            vec!["chunk-\"q\".js".to_string()],
+        )]);
+        let m = super::render_manifest(
+            Some("islands.1.js"),
+            None,
+            &[("it's>ü".to_string(), "it's.1.js".to_string())],
+            &["Live'One".to_string()],
+            None,
+            &deps,
+        );
+        let text = serde_json::to_string_pretty(&m).unwrap();
+        let back: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(back["islands"]["it's>ü"], "it's.1.js");
+        assert_eq!(back["liveIslands"][0], "Live'One");
+        assert_eq!(back["preload"]["it's.1.js"][0], "chunk-\"q\".js");
+        assert_eq!(back["routerRuntime"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn island_names_that_cannot_round_trip_are_rejected() {
+        assert_eq!(
+            super::island_name(Path::new("/app/islands/Counter.tsx")).unwrap(),
+            "Counter"
+        );
+        assert_eq!(
+            super::island_name(Path::new("/app/islands/it's-ü.tsx")).unwrap(),
+            "it's-ü"
+        );
+        // `\` is a path separator on Windows, so a file can't have it in its name there.
+        let backslash: &[&str] = if cfg!(windows) { &[] } else { &["a\\b.tsx"] };
+        for bad in ["Say\"Hi\".tsx", "a&b.tsx", "a<b.tsx", "a\nb.tsx"]
+            .iter()
+            .chain(backslash)
+        {
+            let err = super::island_name(&Path::new("/app/islands").join(bad))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("which an island name can't"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn package_of_names_the_npm_package_of_a_bare_import() {
+        for (spec, want) in [
+            ("zod", Some("zod")),
+            ("preact/hooks", Some("preact")),
+            ("@markdoc/markdoc", Some("@markdoc/markdoc")),
+            (
+                "@nowaki-dev/runtime/server/app.mjs",
+                Some("@nowaki-dev/runtime"),
+            ),
+            ("fs", None),
+            ("fs/promises", None),
+            ("node:crypto", None),
+            ("bun:sqlite", None),
+            ("npm:zod", None),
+            ("data:text/javascript,", None),
+            ("https://esm.sh/x", None),
+            ("./x.js", None),
+            ("../x.js", None),
+            ("/abs/x.js", None),
+            ("#internal", None),
+            ("@scope", None),
+            ("@scope/", None),
+            ("", None),
+        ] {
+            assert_eq!(super::package_of(spec), want, "{spec}");
+        }
     }
 }

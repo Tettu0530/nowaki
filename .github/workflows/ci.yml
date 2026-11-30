@@ -36,6 +36,34 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  # Public API surface snapshots (api/*.txt, CONTRIBUTING.md > API snapshots). Fails when a
+  # snapshot is out of date or a new env var / endpoint / route export is unclassified. On a pull
+  # request it also lists the stable entries removed or changed since the base commit; from the
+  # API freeze (0.20.0) on, those need the `breaking` label. The label is read through the API with
+  # this job's read-only token, so it works for fork PRs: add the label, then re-run the job.
+  # api/cli.txt is compared by `cargo test` (the test job).
+  api-surface:
+    name: API surface snapshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: node scripts/api-surface-test.mjs
+      - name: Runtime type tests (tsc over scripts/types-fixture)
+        run: node scripts/types-test.mjs
+      - run: node scripts/api-surface.mjs --check
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # docs/reference/ is generated from the .d.ts files and api/ (CONTRIBUTING.md > API reference).
+      - if: ${{ !cancelled() }}
+        run: node scripts/gen-reference.mjs --check
+
   test:
     name: Rust test (${{ matrix.os }})
     strategy:
@@ -91,7 +119,8 @@ jobs:
         with:
           tool: cargo-audit,cargo-deny
       - run: cargo audit
-      - run: cargo deny check licenses bans sources
+      # Advisories too: every allowed one is listed in deny.toml with its reason.
+      - run: cargo deny check
       - run: pnpm audit --prod --audit-level=high
 
   e2e:
@@ -102,6 +131,7 @@ jobs:
         include:
           - { os: ubuntu-latest, node: "22" }
           - { os: ubuntu-latest, node: "24" }
+          - { os: ubuntu-latest, node: "26" }
           - { os: macos-latest, node: "22" }
           - { os: windows-latest, node: "22" }
     runs-on: ${{ matrix.os }}
@@ -118,56 +148,84 @@ jobs:
           node: ${{ matrix.node }}
       - run: cargo build -p nowaki --locked
       - name: Router snapshot/unit test (scanRoutes + matchRoute)
+        timeout-minutes: 5
         run: node scripts/router-test.mjs
       - name: Routing rules (redirects / rewrites / headers / basePath; shared fixture with nowaki-core)
+        timeout-minutes: 5
         run: node scripts/rules-test.mjs
       - name: Routing rules at the JS fronts (front.mjs, Vercel routes against the shared fixture)
+        timeout-minutes: 5
         run: node scripts/rules-front-test.mjs
       - name: Client router-cache unit test (matchBoundary + Router Cache TTL/LRU)
+        timeout-minutes: 5
         run: node scripts/router-cache-test.mjs
       - name: SSG staticPaths expansion
+        timeout-minutes: 5
         run: node scripts/static-paths-test.mjs
       - name: SSR React alias (react* in node_modules → preact/compat)
+        timeout-minutes: 5
         run: node scripts/react-alias-test.mjs
       - name: CSP nonce injection (adapters)
+        timeout-minutes: 5
         run: node scripts/csp-test.mjs
       - name: Live state signing (iat, max age, tampering)
+        timeout-minutes: 5
         run: node scripts/live-sign-test.mjs
       - name: Jetstream rooms file (save, load, corrupt files)
+        timeout-minutes: 5
         run: node scripts/live-rooms-file-test.mjs
       - name: ISR warm-up URL list
+        timeout-minutes: 5
         run: node scripts/isr-urls-test.mjs
       - name: Same-origin host resolution (adapters + trust proxy)
+        timeout-minutes: 5
         run: node scripts/origin-test.mjs
       - name: nowaki.config CORS (preflight, allowlist, framework paths)
         run: node scripts/cors-test.mjs
       - name: Dev SSR loader hooks (which modules re-evaluate after an edit)
+        timeout-minutes: 5
         run: node scripts/loader-hooks-test.mjs
       - name: Request handler (layouts, routePath, commit hook)
+        timeout-minutes: 5
         run: node scripts/handler-test.mjs
       - name: On-demand revalidation (purge encoding vs the shared fixture, tags, purge on the response, endpoint)
+        timeout-minutes: 5
         run: node scripts/revalidate-test.mjs
       - name: CDN purge per adapter (Vercel-Cache-Tag encoding, purge before the response, timeout, generated function)
+        timeout-minutes: 5
         run: node scripts/purge-adapters-test.mjs
       - name: Cloudflare Worker ISR cache (Cache API HIT / STALE / variants, never per-user pages, local delete, zone purge by tag)
+        timeout-minutes: 5
         run: node scripts/cf-cache-test.mjs
       - name: Observability (traceparent / sampler / OTLP shape vs the shared fixture, Server-Timing, exporter, OTel API bridge, JSON logs)
+        timeout-minutes: 5
         run: node scripts/otel-test.mjs
       - name: i18n (locale split and localePath against the shared fixture, hreflang, per-locale content)
+        timeout-minutes: 5
         run: node scripts/i18n-test.mjs
       - name: Sessions (encryption, tampering, expiry, key rotation, store mode, CSRF read-only)
+        timeout-minutes: 5
         run: node scripts/session-test.mjs
+      - name: Multipart form bodies (LoaderContext.formData)
+        timeout-minutes: 8
+        run: node scripts/form-data-test.mjs
       - name: Live session hub (join/event, queue, timeout, cap, presence)
+        timeout-minutes: 5
         run: node scripts/live-hub-test.mjs
       - name: Markdoc plugin (compile, validation errors, escaping, frontmatter)
+        timeout-minutes: 5
         run: node --test "packages/nowaki-markdoc/test/*.test.mjs"
       - name: Typed env (env.ts schema, build / start / worker refusal, client import guard)
+        timeout-minutes: 8
         run: node scripts/env-schema-test.mjs
       - name: Remote images (allow-list fixture, SSRF limits, build + dev against a local server)
+        timeout-minutes: 8
         run: node scripts/images-fetch-test.mjs
       - name: nowaki upgrade (command surface + non-app guard)
+        timeout-minutes: 8
         run: bash scripts/ci/e2e-upgrade.sh
       - name: Typed routes (typegen)
+        timeout-minutes: 8
         run: bash scripts/ci/e2e-typegen.sh
       - name: Dev server (SSR, islands, API, routing, security)
         # Shorter than the job's 30 min: a hang fails this step with its log kept, instead of
@@ -186,9 +244,19 @@ jobs:
         run: bash scripts/ci/e2e-adapters.sh
 
   browser:
-    name: Browser (router, lazy hydration)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    name: Browser (router, lazy hydration, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, chrome: /usr/bin/google-chrome }
+          # Chrome is preinstalled on the Windows runners too.
+          - { os: windows-latest, chrome: "C:/Program Files/Google/Chrome/Application/chrome.exe" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -197,21 +265,27 @@ jobs:
       - run: cargo build -p nowaki --locked
       - name: Headless Chrome against nowaki start
         env:
-          CHROME: /usr/bin/google-chrome
+          CHROME: ${{ matrix.chrome }}
         run: |
           set -e
+          # Stop the servers started below when the step ends (the Windows runner waits for them).
+          trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+          # router, slot and gallery tests drive Chrome over --remote-debugging-pipe (file
+          # descriptors 3 / 4), which Chrome on Windows doesn't read: they run on Linux only.
+          pipe() { if [ "$RUNNER_OS" != Windows ]; then "$@"; else echo "skipped on Windows (CDP pipe): $*"; fi; }
           ./target/debug/nowaki build examples/hello
           ./target/debug/nowaki start examples/hello --port 8241 &
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8241/ >/dev/null && break; sleep 1; done
           BASE=http://127.0.0.1:8241 node scripts/lazy-hydration-test.mjs
-          BASE=http://127.0.0.1:8241 node scripts/router-browser-test.mjs
+          BASE=http://127.0.0.1:8241 pipe node scripts/router-browser-test.mjs
           BASE=http://127.0.0.1:8241 EXPECT=ws node scripts/live-browser-test.mjs
-          BASE=http://127.0.0.1:8241 EXPECT=post PAGE=/live-post node scripts/live-browser-test.mjs
+          # PAGE without its leading "/": Git Bash on Windows would turn /live-post into a file path.
+          BASE=http://127.0.0.1:8241 EXPECT=post PAGE=live-post node scripts/live-browser-test.mjs
           # Same pages under an enforced CSP: hydration, island CSS, and client navigation still work.
           NOWAKI_CSP=enforce ./target/debug/nowaki start examples/hello --port 8242 &
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8242/ >/dev/null && break; sleep 1; done
           BASE=http://127.0.0.1:8242 node scripts/lazy-hydration-test.mjs
-          BASE=http://127.0.0.1:8242 node scripts/router-browser-test.mjs
+          BASE=http://127.0.0.1:8242 pipe node scripts/router-browser-test.mjs
           BASE=http://127.0.0.1:8242 EXPECT=ws node scripts/live-browser-test.mjs
           # The node adapter has no WS endpoint: live islands run over POST /__nowaki/live-event.
           ./target/debug/nowaki build examples/hello --adapter node
@@ -219,7 +293,7 @@ jobs:
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:8243/ >/dev/null && break; sleep 1; done
           BASE=http://127.0.0.1:8243 EXPECT=post node scripts/live-browser-test.mjs
           # Intercepting routes (a modal gallery): start, dev, an enforced CSP, basePath + locale.
-          node scripts/slot-browser-test.mjs start dev csp combo --port 8250
+          pipe node scripts/slot-browser-test.mjs start dev csp combo --port 8250
           # i18n.detect: a click on <Link locale> in an island sets the nowaki_locale cookie, and
           # the next / follows it (a generated app on 8251).
           PORT=8251 node scripts/locale-browser-test.mjs
@@ -227,7 +301,7 @@ jobs:
           # under /gallery in ja, the language switcher's cookie, sign-in and sign-out (8252); and
           # v0.19's: the post list's View Transition and its fallbacks, then in `nowaki dev` (8253)
           # an island edit that keeps its state and the toolbar's islands and JS budget.
-          node scripts/gallery-browser-test.mjs --port 8252
+          pipe node scripts/gallery-browser-test.mjs --port 8252
 
   jetstream-load:
     name: Jetstream load (1000 connections)
@@ -381,7 +455,8 @@ jobs:
           # under crates/*/tests/ (e.g. cli.rs) do not affect the release `nowaki` binary.
           if git diff --name-only "$BASE_SHA" HEAD -- crates Cargo.lock | grep -vE '/tests/' | grep -q .; then
             if cmp -s target/release/nowaki .perf-base/target/release/nowaki; then
-              echo "::error::head and base binaries are identical although crates/ changed"; exit 1
+              # A change to #[cfg(test)] code under src/ leaves the binary identical too.
+              echo "::warning::head and base binaries are identical although crates/ changed (test-only change?)"
             fi
           fi
       - if: steps.scope.outputs.run == 'true'
@@ -489,7 +564,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [lint, test, msrv, semver, security, e2e, browser, jetstream-load, scaffold, runtimes, bench-regression, perf, perf-release-cache, npm-cli, docs, workflows, pr-size]
+    needs: [lint, api-surface, test, msrv, semver, security, e2e, browser, jetstream-load, scaffold, runtimes, bench-regression, perf, perf-release-cache, npm-cli, docs, workflows, pr-size]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

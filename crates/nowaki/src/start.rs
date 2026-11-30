@@ -1,7 +1,8 @@
-//! Rust hot path for production serving. Used by `nowaki start`.
+//! `nowaki start`: the production server.
 //!
-//! Rust (axum) handles the HTTP edge, static files, and HTML assembly; the Node prod-sidecar
-//! only renders components (pages return body + meta as JSON). Separate from the deploy adapters.
+//! Rust (axum) is the front: routing config, static files, the ISR cache, `/__nowaki/health`,
+//! the Jetstream WebSocket and HTML assembly. The Node prod-sidecar (`server/prod-sidecar.mjs`)
+//! only renders (pages come back as body + meta JSON). The deploy adapters don't use this module.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -21,6 +22,7 @@ use axum::Router;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
+/// `dist/client/manifest.json`: the runtime chunks, island entries and their preloads.
 #[derive(serde::Deserialize, Default)]
 struct Manifest {
     runtime: Option<String>,
@@ -37,6 +39,7 @@ struct Manifest {
     asset_base: String,
 }
 
+/// A page render from the sidecar (`x-nowaki-page`), assembled into HTML by [`assemble`].
 #[derive(serde::Deserialize)]
 struct PageMeta {
     body: String,
@@ -44,7 +47,7 @@ struct PageMeta {
     head: String,
     lang: String,
     /// ` name="value"…` for `<html>` / `<body>`, escaped by the runtime (document.mjs
-    /// `pageMeta`); empty from runtimes older than 0.15.3.
+    /// `pageMeta`).
     #[serde(default, rename = "htmlAttrs")]
     html_attrs: String,
     #[serde(default, rename = "bodyAttrs")]
@@ -73,12 +76,13 @@ struct ProdState {
     health: Mutex<Option<(Instant, bool)>>,
 }
 
-/// In-memory ISR cache (routes with `export const revalidate = <seconds>`, stale-while-revalidate).
+/// The in-memory ISR cache for routes with `export const revalidate = <seconds>`
+/// (stale-while-revalidate). One per process.
 struct IsrCache {
     entries: Mutex<HashMap<String, Arc<CacheEntry>>>,
-    inflight: Mutex<HashSet<String>>, // revalidation single-flight
-    specs: Mutex<HashMap<String, VarySpec>>, // learned Vary spec per pathname
-    max: usize,                       // entry cap (oldest evicted when exceeded)
+    inflight: Mutex<HashSet<String>>, // keys being revalidated (single-flight)
+    specs: Mutex<HashMap<String, VarySpec>>, // learned Vary spec per ISR path
+    max: usize,                       // entry cap (`NOWAKI_ISR_MAX`, default 1024)
     /// Bumped by every purge. A render records it before asking the sidecar, so a purge that
     /// happens while the render runs keeps its result out of the cache (see `IsrCache::insert`).
     epoch: AtomicU64,
@@ -176,13 +180,14 @@ fn purge_line(line: &str) -> Option<Purge> {
     (token == crate::live::publish_token()).then(|| decode_purge(entries.trim()))
 }
 
-/// Inputs a route's render depends on (Vary). Learned from x-nowaki-vary and folded into the cache key
-/// to prevent cross-user leaks on header-dependent pages and cache floods from unused queries.
+/// The inputs a route's render depends on (Vary), learned from `x-nowaki-vary` /
+/// `x-nowaki-vary-query` and folded into the cache key, so a page that reads a header can't leak
+/// across users and unread queries can't flood the cache.
 #[derive(Default, Clone)]
 struct VarySpec {
-    query: bool,                                 // depends on the query string
-    headers: std::collections::BTreeSet<String>, // request header names depended on (lowercase, stable order)
-    no_cache: bool,                              // depends on all headers ("*") → uncacheable
+    query: bool,                                 // reads the query string
+    headers: std::collections::BTreeSet<String>, // header names read (lowercase, sorted)
+    no_cache: bool,                              // varies on "*": never cached
 }
 
 struct CacheEntry {
@@ -191,18 +196,24 @@ struct CacheEntry {
     /// so only `plain` is kept and no ETag is sent (see `isr_store`).
     body: crate::encoding::Variants,
     with_etag: bool,
-    headers: Vec<(String, String)>, // response headers to restore (cookie/length headers excluded)
+    headers: Vec<(String, String)>, // response headers to restore (see `kept_headers`)
     stored_at: Instant,
     revalidate: Duration,
-    // Request context for regenerating the same variant during background revalidation.
-    refetch_path: String,                   // path(+query) sent to the sidecar
-    refetch_headers: Vec<(String, String)>, // actual values of the folded-in Vary headers
+    /// The path (with the query when the route reads it) a background revalidation sends to the
+    /// sidecar to render the same variant.
+    refetch_path: String,
+    /// The headers that revalidation sends with it: the varied values, the public origin and the
+    /// route path.
+    refetch_headers: Vec<(String, String)>,
     /// The browser path of the key (before `\u{1d}`): what `revalidatePath` matches.
     path: Box<str>,
     /// `export const tags` of the render (`x-nowaki-tags`): what `revalidateTag` matches.
     tags: Box<[Box<str>]>,
     /// The route pattern (`x-nowaki-route`, sent only while tracing), for a hit's span name.
     route: Option<Box<str>>,
+    /// The render's CSP marker, on the tags Nowaki emitted. Stays on the server: every response
+    /// names it to the CSP layer, which turns it into that response's nonce.
+    csp_marker: Option<Box<str>>,
 }
 
 impl IsrCache {
@@ -302,6 +313,7 @@ fn tags_of(h: &reqwest::header::HeaderMap) -> Box<[Box<str>]> {
         .unwrap_or_default()
 }
 
+/// The route pattern from `x-nowaki-route` (sent only while tracing).
 fn route_of(h: &reqwest::header::HeaderMap) -> Option<Box<str>> {
     h.get(ROUTE_HEADER)
         .and_then(|v| v.to_str().ok())
@@ -315,7 +327,8 @@ fn purge_from(isr: &IsrCache, h: &reqwest::header::HeaderMap) {
     }
 }
 
-pub async fn run(root: PathBuf, port: u16, expose: bool) -> Result<()> {
+/// Runs `nowaki start` for the built app in `root` until a shutdown signal.
+pub async fn run(root: PathBuf, bind: crate::listen::Bind) -> Result<()> {
     let started = std::time::Instant::now();
     let client_dir = root.join("dist/client");
     if !client_dir.join("manifest.json").exists() {
@@ -331,6 +344,9 @@ pub async fn run(root: PathBuf, port: u16, expose: bool) -> Result<()> {
             entry.display()
         );
     }
+    // Bound before the sidecar starts, so a taken port fails right away.
+    let listener = crate::listen::bind(&bind).await?;
+    let local = listener.local_addr()?;
 
     // Read the observability settings now (the OTLP exporter task starts on this runtime).
     let obs = crate::obs::get();
@@ -390,11 +406,6 @@ pub async fn run(root: PathBuf, port: u16, expose: bool) -> Result<()> {
         None => "/_nowaki/".to_string(),
     };
 
-    let host = if expose {
-        "0.0.0.0".to_string()
-    } else {
-        std::env::var("NOWAKI_HOST").unwrap_or_else(|_| "127.0.0.1".to_string())
-    };
     let assets = load_assets(&client_dir);
     let public = load_public(&client_dir.with_file_name("public"));
     let state = Arc::new(ProdState {
@@ -429,16 +440,16 @@ pub async fn run(root: PathBuf, port: u16, expose: bool) -> Result<()> {
     let app = app
         .layer(axum::middleware::from_fn(crate::csp::layer))
         .layer(axum::middleware::map_response(crate::security_headers::add));
-    let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
-    let actual = listener.local_addr()?.port();
-    // Also report the actual port when PORT=0 (a marker grepped by prerender / adapters / bench; keep it).
+    let actual = local.port();
+    // The bound port (also with `--port 0`). prerender, the e2e scripts and the benchmarks wait
+    // for this line; keep its format.
     println!("NOWAKI_START_READY {actual}");
     if obs.json {
         crate::obs::log(
             "info",
             "listening",
             &[
-                ("host", host.as_str().into()),
+                ("host", local.ip().to_string().into()),
                 ("port", actual.into()),
                 ("ready_ms", (started.elapsed().as_millis() as u64).into()),
             ],
@@ -450,14 +461,15 @@ pub async fn run(root: PathBuf, port: u16, expose: bool) -> Result<()> {
             actual,
             started.elapsed().as_millis(),
             &["Rust front", "Node renderer"],
-            expose || host == "0.0.0.0",
+            local.ip(),
             None,
         );
     }
     if isr_warm_enabled() {
         tokio::spawn(warm_isr(warm_state, format!("127.0.0.1:{actual}")));
     }
-    // The sidecar lives outside the shared state (request tasks hold that), so it is killed here on shutdown.
+    // The sidecar lives outside the shared state (request tasks hold that), so it is stopped here
+    // on shutdown.
     tokio::select! {
         r = serve(listener, app, base) => r?,
         _ = crate::shutdown::signal() => {}
@@ -507,8 +519,9 @@ async fn live_ws(
     })
 }
 
-/// Validate the WS upgrade Origin (CSWSH guard). Prod is assumed public, so only Origin==Host is allowed
-/// (no Origin = non-browser is allowed).
+/// The CSWSH guard for the Jetstream upgrade: production is assumed public, so a browser's
+/// `Origin` must name the request's public host (`forward::public_host`, which honors
+/// `NOWAKI_TRUST_PROXY`). A request without `Origin` (not a browser) passes.
 fn prod_ws_origin_ok(headers: &axum::http::HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
         return true;
@@ -563,9 +576,9 @@ async fn health(State(state): State<Arc<ProdState>>) -> Response {
 /// Sent by the client router for an intercepting route's fragment (handler.mjs `renderIntercept`).
 const INTERCEPT_HEADER: &str = "x-nowaki-intercept";
 
-/// Whether the ISR cache may answer (and store) a request: GETs, except the client router asking for
-/// an intercepting slot's fragment. The ISR key is the path, so a cached full page must not answer
-/// that request, and the fragment must not be stored.
+/// Whether the ISR cache may answer (and store) a request: GETs, except the client router asking
+/// for an intercepting slot's fragment. The ISR key is the path, so a cached full page must not
+/// answer that request, and the fragment must not be stored.
 fn isr_eligible(method: &Method, headers: &axum::http::HeaderMap) -> bool {
     *method == Method::GET && !headers.contains_key(INTERCEPT_HEADER)
 }
@@ -588,8 +601,9 @@ struct RouteName(String);
 #[derive(Clone)]
 struct ServerSpan(crate::obs::Span);
 
-/// A request with Server-Timing, JSON logs or tracing on: a SERVER span around it (an incoming
-/// `traceparent` is its parent), `isr` and `total` appended to Server-Timing, and an access log line.
+/// Handles a request with Server-Timing, JSON logs or tracing on: a SERVER span around it (an
+/// incoming `traceparent` is its parent), `isr` and `total` appended to Server-Timing, and an
+/// access log line.
 async fn observed(
     obs: &'static crate::obs::Obs,
     state: Arc<ProdState>,
@@ -663,6 +677,8 @@ async fn observed(
     resp
 }
 
+/// Routes a request: internal paths get a 404, then the routing config, `/_nowaki/*` assets,
+/// `public/` files, the ISR cache, and the sidecar.
 async fn route(state: Arc<ProdState>, req: Request) -> Response {
     let path = req.uri().path().to_string();
     if crate::forward::is_internal_path(&path) {
@@ -677,8 +693,8 @@ async fn route(state: Arc<ProdState>, req: Request) -> Response {
         },
     };
     let lookup = route_path.as_deref().unwrap_or(&path);
-    // Rust serves static assets directly (high-volume hot path).
-    // HEAD mirrors GET everywhere below; axum drops the body.
+    // Build assets are served from memory, without the sidecar. HEAD is handled as GET here and
+    // below; axum drops the body.
     if matches!(*req.method(), Method::GET | Method::HEAD) && lookup.starts_with("/_nowaki/") {
         return serve_static(&state, lookup, req.headers()).await;
     }
@@ -720,12 +736,13 @@ fn isr_path<'a>(pathname: &'a str, route_path: Option<&str>) -> std::borrow::Cow
     }
 }
 
-/// Header values are folded in the BTreeSet's stable order. `None` means the request must bypass
-/// the cache (no lookup, no store): a varied header that repeats, or whose value isn't visible
-/// ASCII (plus SP/HTAB), can't be keyed faithfully. The sidecar sees every value (Node joins
-/// repeats and keeps obs-text bytes), so keying on a lossy view of them would store one visitor's
-/// render under another visitor's key. An absent header and an empty one get different keys, since
-/// a loader can tell them apart.
+/// The ISR key: the ISR path, the query when the route reads it, the public origin, and the
+/// varied headers in the spec's sorted order. `None` means the request bypasses the cache (no
+/// lookup, no store): a varied header that repeats, or whose value isn't visible ASCII (plus
+/// SP/HTAB), can't be keyed faithfully. The sidecar sees every value (Node joins repeats and
+/// keeps obs-text bytes), so keying on a lossy view of them would store one visitor's render
+/// under another visitor's key. An absent header and an empty one get different keys, since a
+/// loader can tell them apart.
 fn isr_key(
     pathname: &str,
     query: Option<&str>,
@@ -752,7 +769,7 @@ fn isr_key(
         k.push_str(&host);
     }
     for name in &spec.headers {
-        k.push('\u{1f}'); // Unit Separator: header boundary (to_str() rejects control chars in values)
+        k.push('\u{1f}'); // header boundary (to_str() rejects control characters in values)
         k.push_str(name);
         let mut values = headers.get_all(name.as_str()).iter();
         let Some(first) = values.next() else {
@@ -791,6 +808,9 @@ fn cached_response(
         .header("x-nowaki-cache", cache_status);
     for (n, v) in &entry.headers {
         builder = builder.header(n.as_str(), v.as_str());
+    }
+    if let Some(m) = &entry.csp_marker {
+        builder = builder.header(crate::csp::MARKER_HEADER, m.as_ref());
     }
     let mut resp = if entry.with_etag {
         entry.body.respond(req, builder, entry.status)
@@ -845,7 +865,8 @@ async fn warm_isr(state: Arc<ProdState>, host: String) {
             let state = state.clone();
             let host = host.clone();
             async move {
-                // The URLs are route paths; warm the URL a browser asks for (basePath, trailing slash).
+                // The URLs are route paths; warm the URL a browser asks for (basePath,
+                // trailing slash).
                 let uri = match &state.front {
                     Some(front) => front.browser_path(&path),
                     None => path,
@@ -881,7 +902,7 @@ async fn warm_isr(state: Arc<ProdState>, host: String) {
     );
 }
 
-/// Single-flight: only one revalidation runs per key.
+/// Revalidates `key` in the background, unless a revalidation of it is already running.
 fn spawn_revalidate(state: Arc<ProdState>, key: String) {
     {
         let mut inflight = state.isr.inflight.lock().unwrap();
@@ -917,7 +938,8 @@ async fn revalidate_entry(state: &Arc<ProdState>, key: &str) -> Option<()> {
     Some(())
 }
 
-/// Conditions: 200 / x-nowaki-page / x-nowaki-revalidate>0 / no Set-Cookie (per-user excluded).
+/// A revalidation's response as a cache entry: only a 200 page (`x-nowaki-page`) with
+/// `x-nowaki-revalidate` > 0 and no Set-Cookie (a per-user response).
 async fn page_to_entry(
     state: &ProdState,
     resp: reqwest::Response,
@@ -936,10 +958,11 @@ async fn page_to_entry(
     let kept = kept_headers(h);
     let tags = tags_of(h);
     let route = route_of(h);
+    let csp_marker = csp_marker_of(h);
     let status = resp.status().as_u16();
     let bytes = resp.bytes().await.ok()?;
     let meta: PageMeta = serde_json::from_slice(&bytes).ok()?;
-    let html = assemble(&state.manifest, &meta);
+    let html = assemble(&state.manifest, &meta, csp_marker.as_deref());
     Some(CacheEntry {
         status,
         body: crate::encoding::Variants::new(html.into(), None, None),
@@ -952,7 +975,16 @@ async fn page_to_entry(
         path,
         tags,
         route,
+        csp_marker,
     })
+}
+
+/// The render's CSP marker (`server/nonce.mjs`), when it named a valid one.
+fn csp_marker_of(h: &reqwest::header::HeaderMap) -> Option<Box<str>> {
+    h.get(crate::csp::MARKER_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .filter(|m| crate::csp::valid_marker(m))
+        .map(Into::into)
 }
 
 fn isr_secs_of(h: &reqwest::header::HeaderMap) -> Option<u64> {
@@ -962,8 +994,9 @@ fn isr_secs_of(h: &reqwest::header::HeaderMap) -> Option<u64> {
         .filter(|n| *n > 0)
 }
 
-/// Set-Cookie is never restored from the shared cache, and neither is the render's Server-Timing
-/// (a hit gets its own, from `observed`).
+/// The response headers a cache entry restores: all but `x-nowaki-*`, Content-Type,
+/// Content-Length, Transfer-Encoding and Set-Cookie (never served from the shared cache). The render's Server-Timing is
+/// dropped too (a hit gets its own, from `observed`).
 fn kept_headers(h: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (name, value) in h.iter() {
@@ -984,7 +1017,8 @@ fn kept_headers(h: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
     out
 }
 
-/// Learn the per-pathname spec from x-nowaki-vary, then store. `"*"` is uncacheable, to be safe.
+/// Merges the render's `x-nowaki-vary` / `x-nowaki-vary-query` into the ISR path's spec, then
+/// stores the render under the resulting key. A `"*"` marks the path uncacheable.
 #[allow(clippy::too_many_arguments)]
 fn maybe_store(
     state: &Arc<ProdState>,
@@ -1027,7 +1061,7 @@ fn maybe_store(
         spec.clone()
     };
 
-    // A varied header that repeats or isn't visible ASCII: this render can't be keyed, don't store it.
+    // A varied header that repeats or isn't visible ASCII: the render can't be keyed or stored.
     let Some(key) = isr_key(&key_path, query, req_headers, &spec) else {
         return;
     };
@@ -1071,6 +1105,7 @@ fn maybe_store(
             path: pathname.into(),
             tags: tags_of(resp_headers),
             route: route_of(resp_headers),
+            csp_marker: csp_marker_of(resp_headers),
         },
         epoch,
     );
@@ -1207,31 +1242,21 @@ fn url_encode_path(p: &str) -> String {
     out
 }
 
-/// Whether a public file may carry its `W/"size-mtime"` ETag. Not an HTML file under CSP: the CSP
-/// layer stamps each response with a new nonce, so the body changes while the file doesn't, and a
-/// 304 would pair the cached body (old nonce) with a new policy.
-fn public_etag(content_type: &str, csp: crate::csp::Mode) -> bool {
-    csp == crate::csp::Mode::Off || !content_type.starts_with("text/html")
-}
-
 /// `no-cache` with an ETag: public/ names aren't hashed, so a browser revalidates each use and
-/// gets a 304 while the file is unchanged.
+/// gets a 304 while the file is unchanged. HTML files too under `NOWAKI_CSP`: the nonce goes only
+/// on what Nowaki renders, never into a file's own tags, so the body is the same every time.
 async fn serve_public(file: &PublicFile, req: &axum::http::HeaderMap) -> Response {
-    let etag = public_etag(file.content_type, crate::csp::mode());
-    let not_modified = etag
-        && req
-            .get(header::IF_NONE_MATCH)
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| {
-                v.split(',')
-                    .any(|t| t.trim() == file.etag || t.trim() == "*")
-            });
-    let mut builder = Response::builder()
+    let not_modified = req
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(',')
+                .any(|t| t.trim() == file.etag || t.trim() == "*")
+        });
+    let builder = Response::builder()
         .header(header::CONTENT_TYPE, file.content_type)
-        .header(header::CACHE_CONTROL, "public, no-cache");
-    if etag {
-        builder = builder.header(header::ETAG, &file.etag);
-    }
+        .header(header::CACHE_CONTROL, "public, no-cache")
+        .header(header::ETAG, &file.etag);
     if not_modified {
         return builder
             .status(StatusCode::NOT_MODIFIED)
@@ -1270,6 +1295,8 @@ async fn serve_static(state: &ProdState, path: &str, req: &axum::http::HeaderMap
     }
 }
 
+/// Sends the request to the sidecar. A page is assembled into HTML (and stored when `cacheable`
+/// and the render opts into ISR); anything else streams through.
 async fn proxy(
     state: Arc<ProdState>,
     req: Request,
@@ -1286,6 +1313,11 @@ async fn proxy(
     let url = format!("http://127.0.0.1:{}{}", state.sidecar_port, path_q);
     let method = req.method().clone();
     let headers = req.headers().clone();
+
+    if let Some(rejected) = crate::form_body::reject_before_read(&headers) {
+        return rejected.into_response();
+    }
+
     // Only set by `observed` (tracing on): the CLIENT span of the sidecar hop goes under it.
     let client_span = req.extensions().get::<ServerSpan>().and_then(|s| {
         let otel = crate::obs::get().otel()?;
@@ -1296,9 +1328,13 @@ async fn proxy(
         );
         Some((otel, c))
     });
-    let body = match axum::body::to_bytes(req.into_body(), 16 * 1024 * 1024).await {
+    let proxy_limit = crate::form_body::proxy_body_limit();
+    let body = match axum::body::to_bytes(req.into_body(), proxy_limit).await {
         Ok(b) => b,
-        Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()).into_response(),
+        Err(err) => {
+            let (status, body) = crate::form_body::proxy_body_to_bytes_error(&err);
+            return (status, body).into_response();
+        }
     };
 
     let mut builder = state.http.request(method, &url).body(body.to_vec());
@@ -1374,8 +1410,9 @@ async fn proxy(
     let bytes = resp.bytes().await.unwrap_or_default();
 
     {
+        let marker = csp_marker_of(&resp_headers);
         let html = match serde_json::from_slice::<PageMeta>(&bytes) {
-            Ok(meta) => assemble(&state.manifest, &meta),
+            Ok(meta) => assemble(&state.manifest, &meta, marker.as_deref()),
             Err(_) => String::from_utf8_lossy(&bytes).to_string(),
         };
         let isr_secs = if cacheable && status == StatusCode::OK {
@@ -1399,6 +1436,10 @@ async fn proxy(
                 continue;
             }
             builder = builder.header(name, value);
+        }
+        // For the CSP layer, which removes it.
+        if let Some(m) = &marker {
+            builder = builder.header(crate::csp::MARKER_HEADER, m.as_ref());
         }
         // Per-user responses (with Set-Cookie) never go into the shared cache.
         if let Some(secs) = isr_secs {
@@ -1427,9 +1468,15 @@ async fn proxy(
     }
 }
 
-/// Rust port of prodDocument (JS). Islands are picked from <nowaki-island name="..."> in the body.
-fn assemble(manifest: &Manifest, meta: &PageMeta) -> String {
+/// The page document, as `document.mjs` `prodDocument` builds it on the adapters. Islands are
+/// picked from `<nowaki-island name="...">` in the body.
+/// `marker`: the render's CSP marker (`x-nowaki-csp-marker`), written on the scripts added here so
+/// the CSP layer gives them the response's nonce, as the renderer did for its own tags.
+fn assemble(manifest: &Manifest, meta: &PageMeta, marker: Option<&str>) -> String {
     let base = &manifest.asset_base;
+    let nonce = marker
+        .map(|m| format!(" nonce=\"{m}\""))
+        .unwrap_or_default();
     let island_names = scan_island_names(&meta.body);
     let has_islands = (!island_names.is_empty() || meta.router) && manifest.runtime.is_some();
 
@@ -1462,13 +1509,13 @@ fn assemble(manifest: &Manifest, meta: &PageMeta) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     let runtime_script = if has_islands {
-        // Put the lazy router chunk's URL in data-router (islands.js imports it when idle).
+        // The lazy router chunk's URL goes in data-router (islands.js imports it when idle).
         let data_router = match &manifest.router_runtime {
             Some(r) => format!(" data-router=\"{base}{r}\""),
             None => String::new(),
         };
         format!(
-            "<script id=\"nowaki-runtime\" type=\"module\" src=\"{base}{}\"{data_router}></script>",
+            "<script{nonce} id=\"nowaki-runtime\" type=\"module\" src=\"{base}{}\"{data_router}></script>",
             manifest.runtime.as_ref().unwrap()
         )
     } else {
@@ -1477,7 +1524,9 @@ fn assemble(manifest: &Manifest, meta: &PageMeta) -> String {
     let live_script = if meta.body.contains("<nowaki-live") {
         match &manifest.live_runtime {
             Some(f) => {
-                format!("<script id=\"nowaki-live\" type=\"module\" src=\"{base}{f}\"></script>")
+                format!(
+                    "<script{nonce} id=\"nowaki-live\" type=\"module\" src=\"{base}{f}\"></script>"
+                )
             }
             None => String::new(),
         }
@@ -1670,12 +1719,34 @@ mod tests {
     }
 
     #[test]
-    fn public_html_has_no_etag_under_csp() {
-        use crate::csp::Mode;
-        assert!(public_etag("text/html; charset=utf-8", Mode::Off));
-        assert!(!public_etag("text/html; charset=utf-8", Mode::Enforce));
-        assert!(!public_etag("text/html; charset=utf-8", Mode::ReportOnly));
-        assert!(public_etag("text/css; charset=utf-8", Mode::Enforce));
+    fn assembled_scripts_carry_the_render_marker_only() {
+        let manifest = Manifest {
+            runtime: Some("islands-1.js".into()),
+            live_runtime: Some("live-1.js".into()),
+            asset_base: "/_nowaki/".into(),
+            ..Default::default()
+        };
+        let meta = PageMeta {
+            body: r#"<nowaki-island name="C"></nowaki-island><nowaki-live></nowaki-live><script>raw()</script>"#.into(),
+            title: "t".into(),
+            head: r#"<style>raw{}</style>"#.into(),
+            lang: "en".into(),
+            html_attrs: String::new(),
+            body_attrs: String::new(),
+            router: false,
+        };
+        let m = "0123456789abcdef0123456789abcdef";
+        let html = assemble(&manifest, &meta, Some(m));
+        assert!(html.contains(&format!(
+            r#"<script nonce="{m}" id="nowaki-runtime" type="module" src="/_nowaki/islands-1.js">"#
+        )));
+        assert!(html.contains(&format!(
+            r#"<script nonce="{m}" id="nowaki-live" type="module" src="/_nowaki/live-1.js">"#
+        )));
+        assert!(html.contains("<script>raw()</script>") && html.contains("<style>raw{}</style>"));
+        assert_eq!(html.matches("nonce=").count(), 2);
+        let plain = assemble(&manifest, &meta, None);
+        assert!(!plain.contains("nonce="));
     }
 
     #[test]
@@ -1701,6 +1772,7 @@ mod tests {
             path: path.into(),
             tags: tags.iter().map(|t| Box::<str>::from(*t)).collect(),
             route: None,
+            csp_marker: None,
         }
     }
 
@@ -1831,6 +1903,18 @@ mod tests {
         assert_eq!(purge_line(&format!("[app] NOWAKI_PURGE {token} t:x")), None);
     }
 
+    /// A 2000-character non-ASCII path is a ~30 KB line (its browser path's `%` escapes are
+    /// escaped again): the stdout channel carries what the 8 KB header can't.
+    #[test]
+    fn a_long_purge_line_decodes() {
+        let token = crate::live::publish_token();
+        let path = format!("/{}", "%E6%97%A5".repeat(1999));
+        let line = format!("NOWAKI_PURGE {token} p:{}", path.replace('%', "%25"));
+        assert!(line.len() > 24 * 1024);
+        let purge = purge_line(&line).unwrap();
+        assert_eq!(purge.paths, vec![path]);
+    }
+
     #[test]
     fn internal_response_headers_never_pass_through() {
         assert!(is_internal_response_header("x-nowaki-purge"));
@@ -1839,5 +1923,44 @@ mod tests {
         // The client router reads this one from an intercepted fragment.
         assert!(!is_internal_response_header("x-nowaki-slot"));
         assert!(!is_internal_response_header("cache-control"));
+    }
+
+    /// The live.js tag of an assembled page matches what prodDocument writes for `nowaki start`
+    /// (the fixture is shared with scripts/router-test.mjs).
+    #[test]
+    fn assembled_live_script_matches_the_shared_fixture() {
+        let fx: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/live-script-cases.json")).unwrap();
+        let manifest = Manifest {
+            runtime: fx["manifest"]["runtime"].as_str().map(str::to_string),
+            live_runtime: fx["manifest"]["liveRuntime"].as_str().map(str::to_string),
+            asset_base: fx["assetBase"].as_str().unwrap().to_string(),
+            ..Default::default()
+        };
+        let mut n = 0;
+        for c in fx["cases"].as_array().unwrap() {
+            if c["target"] != "start" {
+                continue;
+            }
+            n += 1;
+            let meta = PageMeta {
+                body: c["body"].as_str().unwrap().to_string(),
+                title: "t".into(),
+                head: String::new(),
+                lang: "en".into(),
+                html_attrs: String::new(),
+                body_attrs: String::new(),
+                router: false,
+            };
+            let html = assemble(&manifest, &meta, None);
+            match c["script"].as_str() {
+                Some(tag) => {
+                    assert!(html.contains(tag), "{tag} in {html}");
+                    assert_eq!(html.matches("id=\"nowaki-live\"").count(), 1);
+                }
+                None => assert!(!html.contains("id=\"nowaki-live\""), "{html}"),
+            }
+        }
+        assert!(n >= 2);
     }
 }

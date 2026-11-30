@@ -3,7 +3,8 @@
 All notable changes to Nowaki are recorded here. Format follows
 [Keep a Changelog](https://keepachangelog.com/); versions follow
 [SemVer](https://semver.org/). Nowaki is **0.x alpha**: minor versions may carry
-breaking changes (documented per entry), patch versions do not.
+breaking changes (documented per entry), patch versions do not. From 1.0.0 the
+policy in [docs/STABILITY.md](./docs/STABILITY.md) applies.
 
 The npm version and the milestone codename are offset — each release bundles a
 milestone's worth of work; the codename is noted per entry.
@@ -17,6 +18,503 @@ milestone's worth of work; the codename is noted per entry.
   handlers; `OPTIONS` preflight is answered when `Origin` and `Access-Control-Request-Method` are
   present. Framework paths (`/__nowaki/*`, `/_nowaki/*`) never get CORS headers. Cross-origin
   writes still pass the existing same-origin / CSRF checks.
+### Documentation
+- The upgrade guide and `nowaki upgrade` docs now run the target version's CLI
+  (`npx nowaki@1.0.0 upgrade --to 1.0.0`, `npx nowaki@next upgrade --to next`). The installed
+  CLI reports with its own, older checks; the 0.20.0 one stops on a catch-all page exporting
+  `head` (fixed in 1.0.0-rc.2).
+
+## [1.0.0-rc.2] — 2026-11-15 · release candidate
+
+Packages: `nowaki`, `@nowaki-dev/runtime`, `create-nowaki` / `create-nowaki-app` 1.0.0-rc.2 on
+the npm `next` tag (crates.io: `nowaki` 1.0.0-rc.2); `nowaki-core` 0.20.2 (internal, pinned
+exactly); `@nowaki-dev/markdoc` stays 1.0.0-rc.1. No change to the frozen API (`api/`), so the
+release-candidate window continues from rc.1.
+
+Fixes found by running nowaki.dev on rc.1: `nowaki upgrade` no longer misreads a catch-all page
+exporting `head` as a lowercase method export (which blocked the upgrade); static `_redirects` /
+`_headers` cover both trailing-slash forms; highlighted code follows the page's color scheme.
+
+### Fixed
+- **`nowaki upgrade --check` no longer flags a catch-all page's `export const head`.** The
+  readiness report took the dots of `[...slug]` (and `[[...slug]]`) for a file route's
+  extension, so `routes/docs/[...slug].tsx` exporting its document head was reported as a
+  lowercase `head` method to rename to `HEAD`, which stopped `nowaki upgrade --to <version>`.
+  It now decides page vs. file route as the runtime does (`feed.xml.ts`, `[card].png.ts`: an
+  extension after any `]`). The runtime itself already classified these files correctly.
+- **Static output: config redirects, rewrites and headers match with and without a trailing
+  slash.** Cloudflare Pages and Netlify match `_redirects` / `_headers` paths exactly, while the
+  servers ignore the slash, so a redirect from `/docs/routing` answered 404 at `/docs/routing/`.
+  Under `trailingSlash: "ignore"` (the default) a source is now written in both forms; under
+  `"always"` / `"never"` the rule is written for the canonical form and the other form redirects
+  to it (308), as the servers do. Sources ending in a file name (`/feed.xml`) or a splat, and
+  `/`, are written once.
+- **Highlighted code follows the page's color scheme.** Markdown and MDX code blocks were
+  always GitHub light (a white box on a dark site). Each inline color is now followed by
+  `light-dark(<light>, <dark>)` with a GitHub-dark counterpart, so a page with `color-scheme:
+  dark` (or `light dark` and a dark OS) gets dark code blocks. A page without `color-scheme`, and
+  a browser without `light-dark()`, renders exactly as before (the light declaration comes
+  first). No new option; see docs/guides/content.md.
+
+## [1.0.0-rc.1] — 2026-11-15 · release candidate
+
+Packages: `nowaki`, `@nowaki-dev/runtime`, `create-nowaki` / `create-nowaki-app` and
+`@nowaki-dev/markdoc` 1.0.0-rc.1 on the npm `next` tag (crates.io: `nowaki` 1.0.0-rc.1);
+`nowaki-core` 0.20.1 (internal, pinned exactly). Install with `npm create nowaki@next`, or
+`nowaki upgrade --to next` in an app.
+
+The first release candidate for 1.0. The public API is the one frozen in 0.20.0 (`api/`,
+docs/STABILITY.md); this release adds no breaking change. It fixes what the 1.0 docs work
+found: layouts honor `title` / `lang` / `meta()` as their types say, the Vercel function and
+`dist/server/package.json` carry the app's own server packages, a few type gaps, live events on
+Vercel / Cloudflare require `NOWAKI_LIVE_SECRET`, and `nowaki upgrade` works for apps from
+before 0.19.3 and on Windows. It also ships the documentation: `docs/reference/` (generated),
+guides, deploy pages, troubleshooting, and the 0.x → 1.0, Next.js and Astro guides.
+`@nowaki-dev/markdoc` moves to the 1.0 line and accepts the 1.0 release candidates of the
+runtime.
+
+1.0.0 follows after at least 14 days with no change to `api/`, real apps on the release
+candidate, and the 1.0 benchmark run.
+
+### Upgrade notes
+- **Live islands on the cloudflare and vercel adapters need `NOWAKI_LIVE_SECRET`.** Without it
+  `POST /__nowaki/live-event` now answers 503 (logged once per instance, naming the variable)
+  instead of signing with a random key per isolate or function instance, so events worked or
+  failed depending on which instance answered. Pages still render, live islands included (their
+  first HTML). Set it to a long random value in the deployment (`wrangler secret put
+  NOWAKI_LIVE_SECRET`, a Vercel environment variable); `nowaki build --adapter cloudflare|vercel`
+  reminds you when the app has live islands. `nowaki dev`, `nowaki start` and the node / bun /
+  deno adapters keep working without it (one long-lived process), with the startup warning.
+- **`<form action={serverFn}>` type-checks with `"jsxImportSource": "@nowaki-dev/runtime"`** in
+  tsconfig.json, which new apps get. In an existing app, change `"jsxImportSource": "preact"`
+  to it; nothing else changes (Nowaki's transform always uses `preact/jsx-runtime`).
+
+### Security
+- **The cloudflare and vercel adapters refuse live events without `NOWAKI_LIVE_SECRET`** (see
+  Upgrade notes). Earlier releases only warned at startup and then signed live state with a key
+  of each instance's own. A Worker binding named `NOWAKI_LIVE_SECRET` counts too, also without
+  `populate_process_env`. On Vercel this applies when `VERCEL=1` (createApp
+  `requireLiveSecret`).
+
+### Docs
+- **API reference in `docs/reference/`, generated from the source.** `scripts/gen-reference.mjs`
+  writes one page per `@nowaki-dev/runtime` subpath and `@nowaki-dev/markdoc` entry point
+  (every declaration with its signature and JSDoc, cross-linked), plus route and island module
+  exports, file conventions, `nowaki.config` keys, CLI commands and flags, environment
+  variables, endpoints, headers and cookies, and client events and attributes, from the
+  `.d.ts` files, the `api/` snapshots and `scripts/gen-reference-data.mjs`. CI fails when the
+  pages are out of date (`node scripts/gen-reference.mjs --check`).
+- JSDoc added for the type members that had none (`CookieOptions`, `ResponseInit`,
+  `LayoutProps`, `ServerFnError`, `LinkProps`, config rules, `GoogleFont`, `SessionConfig`,
+  the markdoc `Schema`). `LayoutModule` now says what a layout's `meta`, `title`, `head` and
+  `lang` exports do (all of them apply since the layout fix under Fixed).
+- Guides, deploy pages and troubleshooting in the repo, for 1.0: `docs/README.md` (an index of
+  the guides, deploy pages, reference, migration guides and policies); `docs/guides/` with one
+  task-oriented guide per feature area (routing, data, layouts and middleware, islands,
+  Jetstream, content, images and fonts, SEO, routing config, i18n, sessions and env, caching,
+  View Transitions, observability, security, dev experience, plugins), each with examples from
+  `examples/hello` and `examples/gallery`; `docs/deploy/` with a page per adapter (node, bun,
+  deno, cloudflare, vercel, static) and for `nowaki start` (Docker, a reverse proxy, several
+  instances), plus a table of what works on which target; and `docs/troubleshooting.md` with
+  the error messages users hit, their cause and the fix.
+- `docs/upgrade-to-1.0.md`: upgrading an app from any 0.x release to 1.0, by release (0.17
+  to 0.20 in detail), with code before and after and what `nowaki upgrade --check` reports for
+  each change; 1.0.0 adds no breaking change beyond 0.20.0, and the release-candidate phase.
+- `docs/migrate-from-nextjs.md`: moving a Next.js App Router app to Nowaki, written from the
+  Next.js and Nowaki versions of the `benchmarks/compare` blog: files, layouts, loaders,
+  `staticPaths`, ISR and `revalidatePath` / `revalidateTag`, islands, actions and server
+  functions, API routes, middleware, metadata, `<Link>`, `<Image>`, env vars, `next.config`,
+  deployment, what has no equivalent, and a Remix mapping.
+- `docs/migrate-from-astro.md` checked against 0.20: `defineConfig`, the CSP nonce rule for
+  inline scripts (`nonce()` in `meta()`), `ctx.formData()`, `ctx.routePath`, uppercase method
+  exports, `fonts` keys, and a new content collections section.
+- README: the 0.20 status (API frozen) and features, and links to `docs/`, STABILITY, SUPPORT and
+  the migration guides. ROADMAP: where 0.20.0 leaves 1.0, the done v1.0 items ticked, and the
+  deferred list moved to "1.x candidates". The scaffolded app's AGENTS.md covers
+  `nowaki upgrade --check`, `PORT` / `--host`, `_500`, default exports, `FormData` uploads and
+  `.env.local`. SUPPORT.md and SECURITY.md name the supported 0.x line as 0.20.x, and SUPPORT.md
+  lists the Node versions CI runs (22, 24 and 26).
+
+### Fixed
+- `nowaki upgrade` runs npm, pnpm and yarn on Windows: they are `.cmd` shims there, which the CLI
+  didn't find by their bare name, so every install failed with "failed to start npm".
+- **`nowaki upgrade --to <version>` no longer refuses an app from before 0.19.3.** The CLI and
+  the runtime were released at different versions then, and the readiness report listed the
+  mismatch (say `nowaki 0.18.2` and `@nowaki-dev/runtime 0.17.2`) as "must change", so
+  nothing was installed, while its fix was to run `nowaki upgrade`. When the upgrade installs
+  both packages, the report now lists the mismatch under "Fixed by this upgrade" (with
+  `--check`: "Fixed by `nowaki upgrade --to <version>`") and it doesn't stop the install.
+  The mismatch is also found from the package.json ranges when nothing is installed.
+- `nowaki upgrade` installs both `nowaki` and `@nowaki-dev/runtime` at the target version
+  when the app has them in package.json or in node_modules, each in the section it is in
+  (the runtime is no longer skipped when it is in devDependencies), so the two end on the
+  same version.
+- **Layouts' `title`, `lang` and `meta()` apply**, as `LayoutModule` and `api/route-exports.txt`
+  say. A layout's `title` / `lang` exports were never read, and a layout's `meta` function never
+  ran (only a `meta` object did, for the SEO tags and a fallback title). Pages now combine root
+  layout → nested layouts → page on every server (dev, start, the adapters, prerender): `title`
+  and `lang` come from the page, else the nearest layout setting one (in each module `meta.*`
+  wins over the plain export; any `lang` wins over the i18n locale, which wins over
+  `htmlAttrs.lang`); each layout's `head` (its `meta.head` first) goes before the page's;
+  `htmlAttrs` / `bodyAttrs` and the SEO fields merge root → page, the page winning. A layout's
+  `meta()` gets `{ data, params, url }` with its own loader's data (undefined under
+  `streaming = "early"`). `meta` objects are read once per module; a `meta()` that throws is
+  now logged (and skipped, as before). `_404` / `_500` pages get their own `meta`, and their
+  `title` export now wins over a layout's meta title.
+- **The generated sitemap.xml honors a layout's `meta.robots`.** A noindex `robots` in a
+  layout's `meta` object now leaves the pages under it out of the sitemap, as it already marks
+  their documents noindex. The page's own `robots` wins, then the nearest layout's (root →
+  nested → page, like the document metadata); `meta` functions aren't run for the sitemap.
+- **Types:** `Live<S>` takes a room island (`room` / `shared`) without `state` (`state` is
+  optional now; plain live islands still set it); `PageProps<typeof loader>` leaves
+  `ctx.redirect()` / `json()` / `html()` / `text()` results and `Response`s out of `data`;
+  `route("/x/[id]", { id })` compiles before the first `nowaki typegen`; `<form action={fn}>`
+  with a server function compiles (the new `@nowaki-dev/runtime/jsx-runtime` types, see
+  Upgrade notes). `scripts/types-test.mjs` type-checks these cases in CI.
+- **Docs:** `ApiHandler` documents the `{ status, headers, body }` object a handler may return,
+  and that any returned object with a `status` or `body` key is read as one (wrap such data, or
+  use `ctx.json()`). `<meta name="nowaki-live" content="ws|post">` (pins the live transport) is
+  listed as stable in `api/client.txt`.
+- **`nowaki dev` on Windows:** editing a module an island imports (a `lib/` util) updates the
+  island in place with its state kept, as on macOS and Linux, instead of reloading the page.
+  Windows reports a directory as modified whenever a file in it is written, and the watcher
+  passed that directory on as a changed path, which forced a full reload. A content or
+  metadata change of a directory is now ignored (a directory created, renamed or removed still
+  counts). CI runs the HMR browser test on Windows too.
+- **The app's own server packages in the deploy output.** The server build leaves npm imports
+  as bare specifiers, but the deploy output carried only the runtime packages: on Vercel an app
+  importing `zod` in `env.ts`, a database client in a loader, or `@markdoc/markdoc` through the
+  Markdoc plugin failed to start (CI ran the function inside the app, where the app's
+  node_modules resolved it), and `cd dist/server && npm install --omit=dev` left those packages
+  out on the node, bun and deno adapters. The server build now lists the packages its output
+  imports, statically or by a string-literal `import()`, in `dist/server/server-deps.json` (Node
+  built-ins, with or without `node:`, left out), and:
+  - **vercel** copies each of them into the function with the packages they need
+    (`dependencies`, plus installed `optionalDependencies` and non-optional
+    `peerDependencies`), resolved from each package's real directory so pnpm installs work, a
+    conflicting version nested under the package that needs it. Packages are copied as
+    installed: a native addon (`.node`) must have been built for Linux x64, and the build warns
+    when it copies one.
+  - **node / bun / deno** list them in `dist/server/package.json`: a registry package at its
+    installed version, a remote spec (`npm:`, git, a URL) as the app declares it, and a
+    `file:` / `link:` package copied to `dist/server/vendor/` and listed as `file:./vendor/...`.
+    A `workspace:` package is listed by its version, so it has to be published.
+  - **cloudflare** needed nothing: wrangler bundles the worker from `dist/worker`, inside the
+    app, so it already included them.
+  Builds whose server code imports no other package copy and list nothing more. CI now runs the
+  Vercel function from a copy outside the app (`e2e-adapters.sh`, `gallery-e2e.mjs`), and
+  `scripts/server-deps-e2e.mjs` checks a generated app with a `file:` package, `zod`, a dynamic
+  import and two versions of one package, on dist/ and the function copied out of the app.
+
+## [0.20.0] — 2026-11-14 · API freeze (the last breaking release before 1.0)
+
+Packages: `nowaki` / `nowaki-core`, `@nowaki-dev/runtime`, `create-nowaki` /
+`create-nowaki-app`, all 0.20.0; `@nowaki-dev/markdoc` 0.2.0 (it now peers on
+`@nowaki-dev/runtime` and uses its `NowakiPlugin` type). `nowaki-core` is internal from
+here on, on its own 0.x version line, pinned exactly by `nowaki`.
+
+The public API is frozen from this release: what is covered is listed in `api/` and
+described in docs/STABILITY.md, and CI refuses a removal or change to it without the
+`breaking` label. Next come `1.0.0-rc.N` releases on the npm `next` tag, then 1.0.0. This
+release makes the breaking cleanups that had to land before the freeze, ships the
+pre-1.0 security review, and moves releases to one tag-driven workflow with provenance.
+Run `nowaki upgrade --check` in an app to list what it needs to change.
+
+### Upgrade notes
+- **Breaking: `nowaki dev` and `nowaki start` read `PORT`.** Without `--port` they listen on
+  `PORT` (as the node / bun / deno adapters already did), else 3000. If `PORT` is set in
+  your environment for something else, pass `--port`. An invalid `PORT` is an error.
+- **Breaking: `--host` takes an optional address** on `nowaki dev` and `nowaki start`:
+  `--host` alone still listens on all interfaces (`0.0.0.0`), `--host 10.0.0.5` on one
+  address. The flag wins over `NOWAKI_HOST`, which `nowaki dev` now reads too (default
+  `127.0.0.1`). A word right after `--host` is read as the address, so write
+  `nowaki dev my-app --host` (directory first) instead of `nowaki dev --host my-app`; the
+  CLI stops with that hint when the value is a directory.
+- **Breaking: the CLI refuses a `@nowaki-dev/runtime` of another major**, not only an older
+  one (on 0.x a minor counts as a major, so CLI 0.20.x refuses runtime 0.21.0). Prereleases
+  are ordered as SemVer says (`1.0.0-rc.1` < `1.0.0-rc.2` < `1.0.0`), so CLI 1.0.0 refuses a
+  1.0.0-rc runtime. Install the same version of `nowaki` and `@nowaki-dev/runtime`; the error
+  names both versions and the command to fix it.
+- **Breaking: `ctx.formData()` always returns `FormData`.** Urlencoded bodies used to return
+  `URLSearchParams`. Both media types now return `FormData`, as the platform `Request.formData()`
+  does. `form.get()` is `string | File | null`. Read text with `String(form.get("x") ?? "")`.
+  Methods that exist only on `URLSearchParams` (`toString()`, `sort()`) need rewriting. This is
+  not a patch-level change.
+- **`NOWAKI_FORM_BODY_LIMIT` (default 10 MiB)** now applies to **`bodyText()` and `bodyJson()`** on
+  every runtime (not only multipart). JSON API routes must stay under the form limit when handlers
+  read the body through these helpers, or read the raw stream another way. Server functions
+  (`NOWAKI_FN_BODY_LIMIT`), live events and the revalidate endpoint use their own caps.
+- **Breaking: unknown top-level `nowaki.config` keys are an error.** They used to be ignored, so a
+  typo (`basepath: "/app"`) did nothing. `nowaki dev` / `build` / `prerender` now stop with
+  `unknown top-level key "basepath". Did you mean "basePath"?` and the list of keys (`site`,
+  `fonts`, `basePath`, `trailingSlash`, `redirects`, `rewrites`, `headers`, `i18n`, `images`,
+  `plugins`). Nested keys already threw; they get the same hint. Who: apps whose config has any
+  other key (a leftover, or app settings kept in the same object). How: fix the typo, or move
+  your own settings out of the default export (a named export is fine, it isn't read). `plugins`
+  must now be an array.
+- **Breaking: `fonts` entries are validated, with one shape per kind.** A Google font is
+  `{ family, provider: "google", weights?, styles?, subsets? }`; a local font is
+  `{ family, src: "<file>", weight?, style? }` or `{ family, src: [{ path, weight?, style? }] }`;
+  both take `fallback`, `variable`, `display` and `preload`. Unknown keys, and keys of the other
+  kind (`weights` on a local font, `weight` on a Google one, `subsets` on a local one, `weight` /
+  `style` beside an `src` array), are an error naming the right key, as are invalid values
+  (`style` other than `"normal"` / `"italic"`, `display` outside the CSS keywords, a `variable`
+  that isn't `--name`). Before, such keys were silently ignored. Who: apps with `fonts` using a
+  key of the other kind. How: use the key the error names (a local font with several weights
+  becomes an `src` array, one entry per file).
+- **Breaking: `routes/_error.tsx` is no longer the server error page.** It was an undocumented
+  alias of `_500.tsx`, easy to confuse with `error.tsx` (the client navigation boundary). A file
+  named `_error.*` under `routes/` now fails `nowaki build` and every request in `nowaki dev` with
+  "rename it to `_500`". How: rename `routes/_error.tsx` to `routes/_500.tsx`.
+- **Breaking: `export const middleware` in `_middleware` is no longer read.** Use
+  `export default`. A `_middleware` module with only the named export now fails the requests it
+  covers with an error saying so (it used to run).
+- **Breaking: `export const config` in nowaki.config is no longer read.** Use `export default`
+  (or `export default defineConfig({...})`). A config module with only the named export fails
+  `nowaki dev` / `build` with an error saying so.
+- **Breaking: API method exports are uppercase only.** `export function get` (or `post`, `put`,
+  `patch`, `delete`, `head`, `options`) used to answer like `GET`. A route module with a lowercase
+  method export now fails every request with an error naming the uppercase export, instead of
+  answering 405 or falling through to `default`. How: rename `get` to `GET` and so on.
+- **Types: the root i18n helpers have the `/navigation` types.** `getLocale`, `href`,
+  `localePath` and `setLocale` from `@nowaki-dev/runtime` are now typed by `navigation.d.ts`
+  (they were always the same functions): `href(route(...))` and `localePath(route(...))` return
+  `Href`, so they can be passed to `<Link href>`. Code that assigned the result to `string`
+  still compiles.
+- **`setServerEnv` is no longer exported from `@nowaki-dev/runtime/env/server`.** It was an
+  undeclared internal (startup calls it to fill `env`); it moved to an internal module. Apps never
+  needed it: `env` is filled before app code runs.
+- **`@nowaki-dev/markdoc` takes `@nowaki-dev/runtime` as a peer** (`>=0.20.0 <2`) for the shared
+  `NowakiPlugin` type, which it re-exports.
+- **Production `_500` pages get an empty `error.message`.** It used to carry the thrown error's
+  message, which can name files, queries or secrets. The error is still logged (and passed to
+  `onError`); dev keeps the stack. A `_500` page that branches on the message should read
+  `url` (also passed to the page) or log instead.
+- **The node, bun and deno adapters no longer trust `x-forwarded-host` / `x-forwarded-proto` when
+  `Host` is a loopback name.** Behind a reverse proxy on the same machine (nginx
+  `proxy_pass http://localhost:3000`) that forwards the public host in `x-forwarded-host`, set
+  `NOWAKI_TRUST_PROXY=1` (as SECURITY.md already advised), or forward `Host` itself; otherwise
+  `ctx.url` names the loopback host and same-origin POSTs from the public site are rejected.
+  `nowaki start` and `nowaki dev` are unaffected (their sidecars still trust the Rust hop).
+- **`nowaki dev --host` refuses public host names.** It answers IP addresses, `localhost`,
+  `*.localhost` and `*.local` names; to open the dev server through another name (a tunnel, a
+  `/etc/hosts` alias), list it in `NOWAKI_DEV_ALLOWED_HOSTS` (comma-separated, `*` for any).
+- **`/@fs/` refuses more credential files** (`.npmrc`, `.dev.vars`, `.netrc`, `.ssh/`, `.aws/`,
+  `id_rsa`, `*.p12`, …), and its workspace root is never the home directory or `/`: an app whose
+  nearest `.git` was a dotfiles repository in `$HOME` now gets only its own directory (add a
+  `pnpm-workspace.yaml` to share a monorepo's `node_modules`).
+- **Breaking: under `NOWAKI_CSP`, the nonce goes only on the scripts and styles Nowaki emits.**
+  It used to go on every `<script>` / `<style>` in the HTML, so a script that reached the page
+  as raw HTML ran under `enforce`. Now an inline `<script>` / `<style>` the app writes as raw
+  HTML (an `export const head` string, `dangerouslySetInnerHTML`, Markdown / MDX / Markdoc
+  output, `ctx.html()` markup, a `public/` HTML file) gets no nonce: under `enforce` it is
+  blocked, under `report-only` it is reported. Nowaki's own tags (the islands runtime, live.js,
+  page scripts, the View Transition style, dev's hmr.js) are unaffected, and so are external
+  same-origin files, inline `style="…"` attributes and class names. Who: apps with
+  `NOWAKI_CSP=enforce` and inline scripts or styles in their own markup. How: put
+  `nonce={nonce()}` on the tag (`import { nonce } from "@nowaki-dev/runtime"`), or move the code
+  to a file (`export const scripts`, a CSS import, `public/`). A static `export const head`
+  string is evaluated once: return the tag from `meta()` instead,
+  `` export const meta = () => ({ head: `<style nonce="${nonce()}">…</style>` }) ``. Content
+  (Markdown, MDX, Markdoc) that relied on an inline `<style>` should use classes, `style`
+  attributes, or a `<style nonce={nonce()}>` in an MDX component. Run with
+  `NOWAKI_CSP=report-only` first to see what would be blocked.
+- **`nowaki prerender` (and the static adapter) writes pages without a nonce**, also when
+  `NOWAKI_CSP` is set: a static file has no per-response nonce, so the one it baked in was the
+  same for every visitor. Set a static site's CSP in `_headers` yourself.
+- **Breaking: `.env.local` overrides `.env` on the server too.** The server (`nowaki dev` /
+  `start`, the adapters, env.ts validation) used to keep the `.env` value of a key both files
+  set, while the inlined `import.meta.env.PUBLIC_*` took the `.env.local` one. Both now use one
+  order: `.env`, then `.env.local` over it, then the real environment over both. The client
+  build also reads `PUBLIC_*` from the environment now (`PUBLIC_API=… nowaki build` inlines
+  it; before, only the files were read without an env.ts). `nowaki dev` / `build` / `start` /
+  `prerender` read the `NOWAKI_*` settings (`NOWAKI_CSP`, `NOWAKI_TRUST_PROXY`,
+  `NOWAKI_SECURITY_HEADERS`, …) from the files as well, so the Rust front and the renderer
+  agree; `PORT` and `NOWAKI_HOST` still come only from the environment. Who: apps with a key in
+  both files. How: keep the value you want in `.env.local` (or remove it there).
+- **`nowaki dev` accepts its HMR and live WebSockets only from its own origin** (dev only). Any
+  page on a loopback origin could open `/__nowaki/hmr` and the live socket, so another dev
+  server on localhost (another port) could listen to updates or drive live islands. The
+  `Origin` must now be the dev server's own port on `localhost` / `127.0.0.1` / `[::1]`, with
+  `--host` also an IP address, a `*.local` name or a name from `NOWAKI_DEV_ALLOWED_HOSTS` on
+  that port, or equal the request's `Host` (a proxy that keeps `Host`). Who: setups that load
+  the dev page from another origin (a second dev server or a proxy on another port that
+  rewrites `Host`). How: open the page from the dev server's own address, or keep `Host` in the
+  proxy.
+
+### Added
+- **`nonce()` from `@nowaki-dev/runtime`**: the CSP nonce for an inline `<script>` / `<style>`
+  the app renders on the server (`<style nonce={nonce()}>`), in pages, layouts, `meta()`,
+  loaders, actions, middleware and API routes. It returns the render's marker, which the
+  response's nonce replaces as the page is sent (also on ISR hits); `""` with `NOWAKI_CSP` off.
+  Loading and error boundaries may use it too: the client router gives their tags the page's
+  nonce.
+- **`nowaki upgrade --to <version>` readiness report.** For a version on a newer major (or
+  0.x minor) from 0.20.0 on, `nowaki upgrade` first prints what in the app must change,
+  with `file:line` and the fix: `_error.*` route files, `export const middleware` in
+  `_middleware`, `export const config` in `nowaki.config`, lowercase method exports in API
+  routes, unknown top-level `nowaki.config` keys, `--host <dir>` in package.json scripts, a
+  CLI / runtime version mismatch and a Node older than 22. It also lists heuristics to
+  review: `ctx.formData()` results used as `URLSearchParams`, API routes with a write
+  handler that may need `export const csrf = false` (apps from before 0.19.3), `PORT` in the
+  shell or a `.env` file, `engines.node`, and a rustc older than the MSRV. It installs
+  nothing while something must change. The new `--check` flag only prints the report (exit
+  code 1 when something must change). The report never writes to the app.
+- `nowaki upgrade --to` accepts an npm dist-tag (`--to next`), strips a leading `v`, and says
+  when the target is a release candidate.
+- **`multipart/form-data` in `ctx.formData()`.** Actions, API routes, and middleware can read file
+  uploads from a `FormData` body (`File` parts keep `name`, `type`, and bytes). The whole body is
+  buffered (same as urlencoded today) with a default cap of 10 MiB (`NOWAKI_FORM_BODY_LIMIT`) on
+  `formData()`, `bodyText()`, and `bodyJson()`; oversized `Content-Length` is rejected before read;
+  over-limit streamed reads on Node may **reset the connection** before a 413 is sent. Malformed
+  multipart maps to **400** instead of a generic 500. `filename*` in multipart follows the platform
+  parser (Node 22 rejects the whole body with **400**; newer runtimes may decode RFC 5987 names).
+  Treat `File.name` as untrusted either way.
+- **Route module types.** `PageModule`, `LayoutModule`, `ApiModule`, `MiddlewareModule` and
+  `IslandModule` in `@nowaki-dev/runtime` type every export the runtime reads from a route
+  (`revalidate`, `tags`, `streaming`, `csrf`, `budget`, `viewTransition`, `staticPaths`, `meta`,
+  `title`, `head`, `lang`, `htmlAttrs`, `bodyAttrs`, `prerender`, `sitemap`, `scripts`, the method
+  handlers, `live`, ...), with the new `Revalidate` and `PageScripts` types:
+  `export const revalidate: PageModule["revalidate"] = 60`, or `mod satisfies PageModule` from
+  another file.
+- **`@nowaki-dev/runtime/config`**: `defineConfig()` (an identity function) and the
+  `NowakiConfig`, `NowakiPlugin`, `FontConfig` (`GoogleFont` / `LocalFont`), `RedirectRule`,
+  `RewriteRule`, `HeaderRule`, `I18nConfig` and `ImagesConfig` types for nowaki.config.
+- **`ctx.routePath`** (loaders, actions, middleware, API routes): the path routing used, without
+  basePath and the locale prefix (`/gallery/ja/photo/1` → `/photo/1`). **`routePath(url)`** in
+  `@nowaki-dev/runtime/navigation` does the same for a browser URL in components and islands.
+  `examples/gallery` uses it instead of its own helper.
+- Public API surface snapshots in `api/` (runtime and Markdoc `.d.ts` exports per
+  subpath, template types, route exports, file conventions, `nowaki.config` keys, CLI
+  commands and flags, `create-nowaki` flags, env vars, `/__nowaki/*` endpoints, headers
+  and cookies, client events and attributes), generated by `scripts/api-surface.mjs`.
+  CI fails when a snapshot is out of date or a new name is unclassified, and from 0.20.0
+  when a PR removes or changes a stable entry without the `breaking` label.
+  `api/cli.txt` is checked by `cargo test`. See CONTRIBUTING.md § API snapshots.
+
+### Changed
+- **`nowaki-core` is on its own 0.x version line** (a literal `version` in its Cargo.toml),
+  documented as the CLI's engine and not a supported API, and the `nowaki` crate pins it
+  exactly (`=0.19.3`), so `cargo install nowaki` cannot pick a newer, incompatible
+  nowaki-core. `scripts/release-check.mjs` now fails on a caret pin instead of warning.
+- `nowaki dev` and `nowaki start` bind their port before starting Node, so a taken port fails
+  right away with the fix (`--port` / `PORT`). Whether `nowaki dev` is exposed (the `--host`
+  Host allowlist applies, the Network URL shown) is read from the bound address: `--host 127.0.0.1`, or
+  a `NOWAKI_HOST` that resolves to loopback, keeps the loopback-only Host check. With an
+  address that doesn't cover 127.0.0.1, dev also listens on 127.0.0.1 (the renderer calls
+  back there, and the MCP endpoint stays loopback-only). The banner shows the bound address.
+- **Releases are published by one workflow.** Pushing a `vX.Y.Z` or `vX.Y.Z-rc.N` tag runs
+  `release.yml`: a version gate (`scripts/release-check.mjs`: every shared-version file,
+  the scaffold template pins, the CHANGELOG section, the `nowaki-core` pin, the lockfiles),
+  the five CLI builds, then every npm package, both crates and the GitHub Release. Release
+  candidates go to the npm `next` dist-tag and are GitHub prereleases; a release of an older
+  major goes to `v<major>-lts`. Versions already on npm or crates.io are skipped, so a failed
+  run can be re-run (`gh workflow run release.yml -f tag=vX.Y.Z -f dry_run=false`).
+  `publish-npm.yml` is gone; the weekly release dry run is now `release.yml`'s schedule and
+  also runs `npm publish --dry-run` and `cargo publish --dry-run`.
+- **Supply chain.** npm packages are published with provenance and support npm trusted
+  publishing (OIDC); crates support crates.io trusted publishing; the GitHub Release carries
+  the binaries with `SHA256SUMS` and GitHub artifact attestations. Tokens keep working until
+  the trusted publishers are configured (docs/RELEASING.md, "One-time setup").
+
+### Removed
+- `nowaki-core` (internal crate): `asset::parse_query`, `asset::Transform` / `Fmt` and
+  `css::css_module_mapping_js`, unused since `?image` replaced the old `?w=&format=` asset
+  queries; `asset::optimize` takes no transform. No app-facing change.
+
+### Fixed
+- Live islands on streamed pages (`export const streaming`) work in production. The streamed
+  shell had no live.js on `nowaki start` or the adapters (`nowaki dev` had it), so their events
+  did nothing. The shell now carries it whenever the build has live islands (with none on the
+  page it opens no connection): over the WebSocket on `nowaki start`, in POST mode on the
+  adapters, and not at all in `nowaki prerender` output, as for other pages.
+- `revalidatePath` with a long non-ASCII path under `nowaki start`: a valid path of 2000
+  characters encodes to ~30 KB, and it was put in the `x-nowaki-purge` response header anyway,
+  past its 8 KB cap. An entry that doesn't fit the header now goes through the token-guarded
+  stdout channel, and the header keeps the entries that fit.
+- Server functions exported by destructuring (`export const { a, b } = makeFns()`) are found
+  like other exports (the client got no proxy for them while the build's chunking saw them),
+  and the build's "unvalidated input" warning lists them, since their validation can't be seen.
+- A missing runtime file (the runtime isn't installed, or the install is broken) no longer asks
+  for "@nowaki-dev/runtime 0.16 or newer" (Google fonts, content collections) or 0.17 (env.ts,
+  remote images): the CLI already refuses a runtime of another version, so the error now says
+  which file is missing and the `npm install @nowaki-dev/runtime@<version>` that fixes it. The
+  node / bun / deno adapters' `dist/server/package.json` pins the CLI's runtime version when
+  none is installed, not `^0.6.0`.
+- `dist/client/manifest.json` and the server adapters' `dist/server/package.json` are written
+  with a JSON serializer: an island file name with a `'` or non-ASCII characters is escaped
+  properly. An island file name with `"`, `&`, `<`, `\` or a control character is now a build
+  error naming the file: the name goes into the page's `<nowaki-island name>` and is read back
+  to find the island's chunks, which those characters break (before, `"` or `\` wrote an
+  invalid manifest).
+- Server functions and `POST /__nowaki/live-event` answer **413** when the body goes over the
+  limit while it is read (a chunked body has no `Content-Length`); they answered 400.
+- The `publish()` docs and its warning state what it does on the deploy adapters: nothing (it
+  reaches the live connections of the same `nowaki dev` / `nowaki start` process).
+- **Node 26:** `module.register()` is deprecated there (DEP0205); the production React alias
+  hook (`server/app.mjs`) uses `module.registerHooks()` on Node 26, so `nowaki start` and the
+  node adapter print no deprecation warning (which also broke `NOWAKI_LOG=json` output). The
+  dev sidecar's loader hooks still use `register()` and print the warning once in `nowaki dev`.
+- The Rust front (`nowaki dev` / `nowaki start`) answered a request body that failed to read
+  for a reason other than its size (a client that went away, a malformed chunked body) with
+  400 "request body too large."; it is now 400 "Bad Request". A non-multipart body over the
+  proxy limit (16 MiB, or `NOWAKI_FORM_BODY_LIMIT` when larger) is 413 "Payload Too Large"
+  instead of 400, also when `Content-Length` announces it before the body is read.
+
+### Security
+- **Server function, live-event and revalidate bodies are capped while streaming.** A chunked
+  request with no `Content-Length` was read up to the 10 MiB form limit before the endpoint's own
+  cap (1 MiB / 64 KiB / 64 KiB) was checked; now the read stops at that cap (413). The body is
+  read once, so a second `formData()` / `bodyText()` no longer hangs on Node.
+- **Production `_500` pages no longer receive the error message** (see Upgrade notes).
+- **Redirects after an early streaming shell only follow `http(s)` URLs.** A loader redirect to a
+  `javascript:` or `data:` URL (an app's `?next=` open redirect) was written into
+  `location.replace(...)` and ran; it now goes to the site root.
+- **`ctx.url` can't be pointed at another origin by the request.** On the node / bun / deno
+  adapters (and the sidecars) a request target like `//evil.test/reset` or
+  `http://evil.test/reset` replaced `ctx.url.origin`, and a client's `x-forwarded-host` was
+  trusted whenever `Host` was loopback (see Upgrade notes); links built from `ctx.url` (password
+  reset mails, canonical URLs without `site`) could name the attacker's host.
+- **`nowaki dev --host` blocks DNS rebinding** to the machine's addresses (see Upgrade notes),
+  and **`/@fs/` denies more credential files** and never widens to the home directory.
+- **Page actions don't run for `OPTIONS`** (a CORS preflight any site can send, which skips the
+  same-origin check).
+- **The CSP nonce no longer covers HTML injection** (see Upgrade notes). Under `NOWAKI_CSP` each
+  render writes a random marker on the tags Nowaki emits, and the CSP layer (`nowaki dev` /
+  `nowaki start`, the node / bun / deno / Vercel / Cloudflare adapters) turns only those into the
+  response's nonce; raw HTML in the page can't know the marker, so an injected `<script>` /
+  `<style>` gets no nonce and `enforce` blocks it. The marker never reaches the browser, and an
+  ISR entry (`nowaki start`, the Cloudflare Worker cache) keeps its own while every hit gets a
+  fresh nonce. The client router gives a fetched page's tags this document's nonce only when they
+  carried that response's nonce (from its CSP header), so a client navigation doesn't nonce
+  injected tags either. `islands.js` imports island modules and the router only from where it is
+  served (`/_nowaki/`; in dev also `/islands/`), and reads its own `#nowaki-runtime` tag (the last
+  one loading it), so an injected `<nowaki-island src>` or `#nowaki-runtime` can't make it load
+  another script.
+- `nowaki start` sends `public/` HTML files with their ETag under `NOWAKI_CSP` again (their body no
+  longer changes per response).
+- Hardening: the server function allowlist ignores inherited names (`__proto__`, `toString`);
+  `ctx.cookies` has no prototype; a blank or whitespace-padded `NOWAKI_REVALIDATE_SECRET` is
+  trimmed (blank leaves the endpoint off).
+- **Checks**: `scripts/security-e2e.mjs` sweeps `nowaki start`, the node adapter, the Vercel
+  function and the Cloudflare Worker for internal `x-nowaki-*` response headers and for
+  `Set-Cookie` on shared-cacheable responses, and runs the session and revalidate checks
+  against the Worker. CI runs `cargo deny check` with advisories (allowed unmaintained crates
+  listed in `deny.toml` with reasons), audits the `create-nowaki` template's dependencies weekly,
+  adds Node 26 to the e2e matrix, and runs the dev toolbar browser test and the lazy hydration,
+  live and locale browser tests on Windows. Still Linux / macOS only: the router,
+  intercepting-route and gallery tests (they drive Chrome over a CDP pipe, which Chrome on
+  Windows doesn't read) and the HMR test (on Windows an edit to a module an island imports
+  reloads the page instead of updating the island in place; open).
+
+### Docs
+- Stability, support and governance policies for 1.0: `docs/STABILITY.md` (the frozen
+  surface, what counts as breaking, deprecation, versioning, Node / Rust / browser support),
+  `SUPPORT.md`, SECURITY.md "Supported versions", `GOVERNANCE.md`, `MAINTAINERS.md`, the RFC
+  process (`rfcs/`), CONTRIBUTING.md sections on RFCs, breaking changes and releases, and
+  refreshed issue and PR templates. The API-route CSRF default is documented as "since 0.19.3"
+  (it said 0.19.0, a version the runtime skipped).
+- Code comments and the `.d.ts` JSDoc were reviewed for accuracy before the 1.0 API freeze.
 
 ## [0.19.3] — 2026-11-12 · "Bora": production and dev experience
 

@@ -1,6 +1,6 @@
 {
   "name": "@nowaki-dev/markdoc",
-  "version": "0.1.0",
+  "version": "1.0.0-rc.1",
   "description": "Markdoc for Nowaki — compiles .mdoc files to Preact modules at build time",
   "license": "MIT",
   "author": "Tettu0530",
@@ -27,9 +27,11 @@
     "@markdoc/markdoc": "0.5.11"
   },
   "peerDependencies": {
+    "@nowaki-dev/runtime": ">=0.20.0 <2 || >=1.0.0-rc.0 <2",
     "preact": "^10.25.0 || ^11.1.0"
   },
   "devDependencies": {
+    "@nowaki-dev/runtime": "workspace:*",
     "preact": "^11.2.0",
     "preact-render-to-string": "^6.8.2"
   },

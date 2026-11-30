@@ -7,7 +7,7 @@
 //   _layout.tsx     wraps pages under its directory (nestable)
 //   _middleware.ts  pre-processes requests under its directory (nestable)
 //   _404.tsx        page for unmatched paths
-//   _500.tsx /_error.tsx  page for render failures
+//   _500.tsx        page for render failures (`_error.tsx`, its old alias, is refused)
 //   loading.tsx     loading UI shown during client navigation (nestable)
 //   error.tsx       fallback UI when client navigation fails (nestable)
 // A convention file's prefix is its directory as written ("/org/[org]").
@@ -40,6 +40,12 @@ import { decodeSegment, matchSegments, parseSegment } from "./segments.mjs";
 const ROUTE_EXT = /\.(tsx|ts|jsx|js|mdx)$/;
 // Kept in step with nowaki-core routes::is_route_group.
 const GROUP_DIR = /^\((?!\.)[^)/]+\)$/;
+// File conventions removed before 1.0, refused rather than ignored so the page doesn't silently
+// disappear (nowaki-core routes::removed_convention fails the build the same way).
+const REMOVED_CONVENTIONS = {
+  _error:
+    "`_error` is no longer a file convention (removed in 0.20.0). Rename it to `_500` (the server's error page); `error.tsx` is the client navigation error boundary.",
+};
 // Kept in step with nowaki-core routes::is_intercept_segment.
 const INTERCEPT = /^\(\.{1,3}\)/;
 
@@ -116,9 +122,12 @@ export async function scanRoutes(appRoot) {
       notFound = abs;
       continue;
     }
-    if (base === "_500" || base === "_error") {
+    if (base === "_500") {
       errorRoute = abs;
       continue;
+    }
+    if (Object.hasOwn(REMOVED_CONVENTIONS, base)) {
+      throw new Error(`routes/${rel}: ${REMOVED_CONVENTIONS[base]}`);
     }
     if (base.startsWith("_")) continue; // reserved
 
@@ -157,10 +166,10 @@ export async function scanRoutes(appRoot) {
     });
   }
 
-  // static > dynamic > catch-all. Descending specificity (literal count); on ties, catch-all goes last.
+  // static > dynamic > catch-all: descending specificity (literal segments, a suffixed param
+  // counting half); on ties, catch-all goes last.
   routes.sort(bySpecificity);
-  // root→leaf order (shorter prefixes first)
-  // (by segment count: "/[o]/x" is deeper than "/abcdefgh" though shorter as a string).
+  // Root → leaf order, by segment count ("/[o]/x" is deeper than "/abcdefgh").
   layouts.sort((a, b) => prefixDepth(a.prefix) - prefixDepth(b.prefix));
   middleware.sort((a, b) => prefixDepth(a.prefix) - prefixDepth(b.prefix));
   // The client takes the boundary of the deepest URL prefix and, at the same prefix, the last
@@ -294,7 +303,7 @@ export function pathParts(pathname) {
 
 // Two route files serving the same URL is an error when a group causes it ((a)/about vs
 // (b)/about, or about.tsx vs (b)/about.tsx). Param names don't matter: [slug] and [id] collide.
-// Other duplicates (about.tsx vs about/index.tsx) are left as they were. Returns the earlier
+// Other duplicates (about.tsx vs about/index.tsx) are not an error here. Returns the earlier
 // file's rel on a collision.
 function claimUrl(seen, segments, rel, inGroup) {
   const key = segments.map((s) => (s.lit !== undefined ? `=${s.lit}` : s.rest ? "*" : `:${s.suffix ?? ""}`)).join("/");

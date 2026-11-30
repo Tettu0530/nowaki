@@ -1699,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "nowaki"
-version = "0.19.3"
+version = "1.0.0-rc.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1708,6 +1708,7 @@ dependencies = [
  "dunce",
  "futures-util",
  "getrandom 0.4.3",
+ "http-body-util",
  "notify",
  "nowaki-core",
  "rayon",
@@ -1725,7 +1726,7 @@ dependencies = [
 
 [[package]]
 name = "nowaki-core"
-version = "0.19.3"
+version = "0.20.2"
 dependencies = [
  "anyhow",
  "brotli",
@@ -1742,6 +1743,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "syntect",
  "tempfile",
  "two-face",
  "xxhash-rust",

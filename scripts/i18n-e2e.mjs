@@ -9,7 +9,7 @@
 // A third app ("detect", on --port + 2) turns on `i18n.detect`: Accept-Language and the
 // nowaki_locale cookie on `/`, Vary / Cache-Control, and an ISR root never answering another
 // language.
-//   node scripts/i18n-e2e.mjs <mode>... [--port 4990]
+// Usage: node scripts/i18n-e2e.mjs <mode>... [--port 4990]
 // Modes: start (`nowaki start`), dev (`nowaki dev`), node (node adapter), cloudflare (the worker's
 // fetch, called in Node), static (prerender output). NOWAKI_BIN overrides the binary (default
 // target/debug/nowaki).
@@ -259,8 +259,9 @@ function staticCombo(dir) {
   const redirects = read("_redirects");
   check(
     "static combo: config rules per locale in _redirects",
-    redirects.includes("/app/ja/old-about /app/ja/about 307\n/app/old-about /app/about 307\n") &&
-      redirects.includes("/app/ja/p/:id /app/ja/photos/:id 200\n/app/p/:id /app/photos/:id 200\n") &&
+    // trailingSlash "never": the slashed form of each source redirects to the canonical one
+    redirects.includes("/app/ja/old-about /app/ja/about 307\n/app/ja/old-about/ /app/ja/old-about 308\n/app/old-about /app/about 307\n/app/old-about/ /app/old-about 308\n") &&
+      redirects.includes("/app/ja/p/:id /app/ja/photos/:id 200\n/app/ja/p/:id/ /app/ja/p/:id 308\n/app/p/:id /app/photos/:id 200\n") &&
       redirects.includes("/app/ja/legacy /app/ja/about 307\n") &&
       redirects.indexOf("/app/ja/old-about") < redirects.indexOf("/app/en/* "),
     redirects,

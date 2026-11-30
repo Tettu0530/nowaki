@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# CI: Production build + scope hoisting + preload + serve
-# Run from the repo root after `cargo build -p nowaki` and `pnpm install`.
+# CI: `nowaki build examples/hello` (build output, scope hoisting, preloads, Jetstream, server
+# functions), then `nowaki start` on 3300 checked over HTTP: ISR and on-demand revalidation,
+# compression, content, images, fonts, SEO, public/, streaming, livetest.mjs, security-e2e.mjs and
+# route-js-e2e.mjs. Then otel-e2e, rules-e2e, i18n-e2e, gallery-e2e and sourcemap-e2e, and more
+# `nowaki start` runs on 3301-3305 (CSP enforce, live render timeout, ISR warm-up, stale live
+# signatures, SIGKILL), each followed by the orphan check.
+# Needs `cargo build -p nowaki` and `pnpm install`; run as `bash scripts/ci/e2e-prod.sh`.
 set -e
 trap 'echo "::error file=${BASH_SOURCE[0]},line=$LINENO::failed: $BASH_COMMAND" >&2' ERR
 # A failed step exits here: stop the servers this script started, or they keep the ports.
@@ -31,9 +36,9 @@ test "$(wc -c < "$PHOTO")" -lt 50000   # 256 KB → a few KB
 ! ls examples/hello/dist/client/cycle-a.*.js >/dev/null 2>&1 || exit 1
 CY=$(ls examples/hello/dist/client/Cycle.*.js | head -1)
 ! grep -q './cycle-' "$CY" || exit 1
-# v0.6 Jetstream build: the live island ships NO client component JS (only live.js),
+# Jetstream build: the live island ships no client component JS (only live.js),
 # is listed in the manifest, and is still built as a server module for rendering.
-grep -qE '"liveIslands": \[[^]]*"LiveCounter"' examples/hello/dist/client/manifest.json
+node -e 'const m = require("./examples/hello/dist/client/manifest.json"); process.exit(m.liveIslands.includes("LiveCounter") ? 0 : 1)'
 ! ls examples/hello/dist/client/LiveCounter.*.js >/dev/null 2>&1 || exit 1
 ls examples/hello/dist/client/live.*.js >/dev/null 2>&1
 test -f examples/hello/dist/server/islands/LiveCounter.js
@@ -82,7 +87,7 @@ if test -f /tmp/nowaki-css-module-badge-class; then
 fi
 ! curl -sf http://127.0.0.1:3300/ | grep -qE '/Users/|/home/[^/]+/' || exit 1
 # lazy SPA router: runtime script carries data-router, and the router chunk is
-# NOT eagerly preloaded (it loads on idle, keeping first-load JS small).
+# not eagerly preloaded (it loads on idle, keeping first-load JS small).
 curl -sf http://127.0.0.1:3300/ | grep -q 'id="nowaki-runtime"[^>]*data-router='
 ! curl -s http://127.0.0.1:3300/ | grep -qE 'modulepreload[^>]*/router\.[0-9a-f]+\.js' || exit 1
 # View Transitions are opt-in per route: `export const viewTransition` puts the router's <meta> and
@@ -94,7 +99,11 @@ curl -sf http://127.0.0.1:3300/vt | grep -q '<a id="vt-island-ssr" href="/about"
 ! curl -s http://127.0.0.1:3300/about | grep -qE 'nowaki-view-transition|@view-transition' || exit 1
 curl -sf http://127.0.0.1:3300/live | grep -q 'nowaki-live name="LiveCounter"'
 curl -sf http://127.0.0.1:3300/live | grep -q 'live\.'  # live.js script
-# v0.8 server functions in production: allowlist written, no impl leaked to
+# live.js over the WebSocket (no data-live-transport), on assembled and streamed pages alike
+# (fixture: crates/nowaki/tests/fixtures/live-script-cases.json).
+curl -sf http://127.0.0.1:3300/live | grep -qE '<script id="nowaki-live" type="module" src="/_nowaki/live\.[0-9a-f]+\.js"></script>'
+curl -sf http://127.0.0.1:3300/stream | grep -qE '<script id="nowaki-live" type="module" src="/_nowaki/live\.[0-9a-f]+\.js"></script>'
+# server functions in production: allowlist written, no impl leaked to
 # the client, and the Rust front proxies /__nowaki/fn to the renderer.
 test -f examples/hello/dist/server/functions.json
 grep -q '"export": "addTodo"' examples/hello/dist/server/functions.json
@@ -106,7 +115,7 @@ curl -sf http://127.0.0.1:3300/env | grep -q 'token length 15'
 curl -sf http://127.0.0.1:3300/env | grep -q 'id="env-badge">Hello from env.ts x4<'
 grep -q 'Hello from env.ts' examples/hello/dist/client/EnvBadge.*.js
 ! grep -rl 'hello-dev-token' examples/hello/dist/client >/dev/null 2>&1 || exit 1
-# v0.9 virtual modules: SSR inlines the plugin-generated module (data:)
+# virtual modules: SSR inlines the plugin-generated module (data:)
 curl -sf http://127.0.0.1:3300/virtual | grep -q 'VIRTUAL_OK · nowaki-plugin'
 # ISR (export const revalidate=2): the Rust front caches assembled HTML and
 # regenerates it in the background once stale. Cold hit MISSes & populates;
@@ -167,6 +176,24 @@ tpost late
 for i in $(seq 1 20); do T6B=$(tnum); test "$(tcache)" = MISS && break; sleep 0.25; done
 test "$(tcache)" = MISS; test "$T6B" -gt "$T6"
 T6=$(tnum); test "$(tcache)" = HIT
+# revalidatePath on long non-ASCII paths (routes/isr-long/[slug].tsx). A 700-character path's
+# entry encodes to ~10 KB, past the 8 KB x-nowaki-purge header, so it goes through the stdout
+# channel; the page is cached, purged, and rendered again.
+LONG=http://127.0.0.1:3300/isr-long/$(node -e 'process.stdout.write(encodeURIComponent("\u65e5".repeat(700)))')
+lnum() { curl -s -D /tmp/long.h -o /tmp/long.html "$LONG"; grep -o 'isr-long-renders">[0-9]*' /tmp/long.html | grep -o '[0-9]*'; }
+lcache() { tr -d '\r' < /tmp/long.h | sed -n 's/^[Xx]-[Nn]owaki-[Cc]ache: //p'; }
+L1=$(lnum); test "$(lcache)" = MISS
+grep -q 'slug of 700 characters' /tmp/long.html
+L2=$(lnum); test "$(lcache)" = HIT; test "$L2" = "$L1"
+test "$(curl -s -o /dev/null -w '%{http_code}' -XPOST -H 'origin: http://127.0.0.1:3300' -d x=1 "$LONG")" = 303
+for i in $(seq 1 20); do L3=$(lnum); test "$(lcache)" = MISS && break; sleep 0.25; done
+test "$(lcache)" = MISS; test "$L3" -gt "$L2"
+# The longest valid path (2000 characters, ~30 KB encoded) purges without breaking the response
+# (its URL is over Node's 16 KB request header limit, so it is named in the form, not requested).
+SHORT=http://127.0.0.1:3300/isr-long/short
+curl -s -o /dev/null "$SHORT"
+test "$(curl -s -o /dev/null -w '%{http_code}' -XPOST -H 'origin: http://127.0.0.1:3300' --data-urlencode "slug=$(node -e 'process.stdout.write("\u65e5".repeat(1990))')" "$SHORT")" = 303
+test "$(curl -s -o /dev/null -w '%{http_code}' "$SHORT")" = 200
 # POST /__nowaki/revalidate: the secret is required; with it, the purge lands before the reply.
 REV=http://127.0.0.1:3300/__nowaki/revalidate
 test "$(curl -s -o /dev/null -w '%{http_code}' -XPOST -H 'content-type: application/json' -d '{"tags":["isr-demo"]}' $REV)" = 401
@@ -177,14 +204,16 @@ curl -s -D /tmp/rev.h -XPOST -H 'authorization: Bearer e2e-revalidate-secret-012
 T7=$(tnum); test "$(tcache)" = MISS; test "$T7" -gt "$T6"
 # loading/error boundaries are served through the Rust front too
 curl -sf http://127.0.0.1:3300/__nowaki/boundaries | grep -q 'data-nowaki-reset'
-# v0.9 Jetstream presence + connection scaling: WS join->presence,
-# event->patch round-trip, presence rises/falls across two connections.
+# Jetstream over WebSocket (livetest.mjs): join, presence, event -> patch, resume, live queries,
+# shared refreshes and rooms (the /poll votes are checked again after the restart below).
 node scripts/livetest.mjs http://127.0.0.1:3300
-# --- application-security regressions (prod): no absolute build-machine path
-# leaks into client assets (#9), and ISR keys isolate per-header (no cross-user
-# leak) and collapse unused-query floods (#6/#7).
+# application-security regressions (prod): no absolute build-machine path leaks into client
+# assets (#9); security-e2e.mjs prod covers the rest, including ISR keys isolated per header
+# (no cross-user leak) and unused-query floods collapsed (#6/#7).
 ! grep -rl "$HOME" examples/hello/dist/client || exit 1
 node scripts/security-e2e.mjs prod http://127.0.0.1:3300
+# no internal x-nowaki-* response header, no Set-Cookie on a shared-cacheable response
+node scripts/security-e2e.mjs headers http://127.0.0.1:3300 "nowaki start"
 # content collections: Markdown rendered at build time, headings with anchors, a TOC from them,
 # and the docs list ordered by frontmatter
 curl -sf http://127.0.0.1:3300/docs | grep -q 'href="/docs/intro">Introduction</a></li><li><a href="/docs/routing"'
@@ -197,10 +226,9 @@ curl -sf http://127.0.0.1:3300/docs/toml | grep -q '<title>TOML frontmatter — 
 curl -sf http://127.0.0.1:3300/docs/toml | grep -q '<h2 id="plus-lines-in-the-body"'
 curl -sf http://127.0.0.1:3300/docs/toml | grep -q '<p>+++</p>'
 # fenced code is highlighted at build time (inline styles, no client JS)
-curl -sf http://127.0.0.1:3300/docs/routing | grep -q '<pre style="background-color:#ffffff;">'
-curl -sf http://127.0.0.1:3300/docs/routing | grep -q '<span style="font-weight:bold;color:#a71d5d;">export'
-# route / layout CSS (0.16.1): the layout's and the page's stylesheets are linked in the head and
-# served as text/css; a plain .css import's default export is its text (inlined by /styled's head)
+curl -sf http://127.0.0.1:3300/docs/routing | grep -q '<pre style="background-color:#ffffff;background-color:light-dark(#ffffff,#0d1117);">'
+curl -sf http://127.0.0.1:3300/docs/routing | grep -q '<span style="font-weight:bold;color:#a71d5d;color:light-dark(#a71d5d,#ff7b72);">export'
+# route / layout CSS: the layout's stylesheet is linked in the head (/styled is checked below)
 curl -sf http://127.0.0.1:3300/about | grep -qE '<link rel="stylesheet" href="/_nowaki/site\.[0-9a-f]+\.css"'
 # ?image + <Image> in the build: hashed AVIF / JPEG variants under /_nowaki/, served as images
 G=$(curl -sf http://127.0.0.1:3300/gallery)
@@ -219,8 +247,8 @@ curl -sf "http://127.0.0.1:3300$FCSS" | grep -q 'size-adjust: '
 curl -sf "http://127.0.0.1:3300$FCSS" | grep -q -- '--font-body: "Atkinson Hyperlegible", "Atkinson Hyperlegible Fallback", sans-serif;'
 FT=$(echo "$FH" | grep -oE '/_nowaki/atkinson-hyperlegible-400-normal\.[0-9a-f]+\.ttf' | head -1)
 curl -s -D - -o /dev/null "http://127.0.0.1:3300$FT" | grep -qi '^content-type: font/ttf'
-# from porting an Astro site: a layout's head, CSS @import inlined, modules outside the
-# conventional folders, and no SPA router on a page without islands (dev and prod alike)
+# a layout's head, CSS @import inlined, modules outside the conventional folders (data/), and no
+# SPA router on a page without islands (dev and prod alike)
 curl -sf http://127.0.0.1:3300/about | grep -q '<meta name="x-layout-head" content="root" />'
 curl -sf http://127.0.0.1:3300/about | grep -q '<p id="greeting">Hello from data/</p>'
 ! curl -sf http://127.0.0.1:3300/about | grep -q 'id="nowaki-runtime"' || exit 1
@@ -254,7 +282,7 @@ curl -sf http://127.0.0.1:3300/guide | grep -q '<th align="left">Feature</th>'
 curl -sf http://127.0.0.1:3300/guide | grep -q '<nowaki-island name="Counter"'
 curl -sf http://127.0.0.1:3300/docs/components | grep -q 'an expression (42), and highlighted code'
 curl -sf http://127.0.0.1:3300/docs/components | grep -q 'client="visible"'
-curl -sf http://127.0.0.1:3300/docs/components | grep -q '<pre style="background-color:#ffffff;"><code class="language-ts"><span'
+curl -sf http://127.0.0.1:3300/docs/components | grep -q '<pre style="background-color:#ffffff;background-color:light-dark(#ffffff,#0d1117);"><code class="language-ts"><span'
 curl -sf http://127.0.0.1:3300/docs/components | grep -q '<picture><source type="image/avif"'
 curl -sf http://127.0.0.1:3300/docs | grep -q 'Components in MDX'
 # Markdoc (@nowaki-dev/markdoc): a page importing a .mdoc (a custom tag, an island, frontmatter,
@@ -311,14 +339,16 @@ PUB_ETAG=$(curl -s -D - -o /dev/null http://127.0.0.1:3300/robots.txt | tr -d '\
 test -n "$PUB_ETAG"
 test "$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $PUB_ETAG" http://127.0.0.1:3300/robots.txt)" = 304
 test "$(curl -s -o /dev/null -w '%{http_code}' -I http://127.0.0.1:3300/robots.txt)" = 200
+# /styled: the page's stylesheet is linked and served as text/css; a plain .css import's default
+# export is its text, inlined in a <style> in the head
 STYLED=$(curl -sf http://127.0.0.1:3300/styled)
 echo "$STYLED" | grep -qE '<link rel="stylesheet" href="/_nowaki/styled\.[0-9a-f]+\.css"'
-echo "$STYLED" | grep -q '<style>#styled-probe{color:rgb(1, 2, 3)}</style>'
+echo "$STYLED" | grep -q '<style nonce="">#styled-probe{color:rgb(1, 2, 3)}</style>'
 SHEET=$(echo "$STYLED" | grep -oE '/_nowaki/styled\.[0-9a-f]+\.css' | head -1)
 curl -s -D - -o /dev/null "http://127.0.0.1:3300$SHEET" | grep -qi '^content-type: text/css'
 curl -sf "http://127.0.0.1:3300$SHEET" | grep -q 'rgb(4, 5, 6)'
 # Streamed responses pass through as written: with 600 ms between two chunks, the first byte
-# arrives long before the last (it used to wait for the whole body).
+# arrives long before the last.
 FB=$(curl -s -N -o /dev/null -w '%{time_starttransfer}' "http://127.0.0.1:3300/api/stream?delay=600")
 awk -v t="$FB" 'BEGIN { exit !(t < 0.3) }'
 test "$(curl -s 'http://127.0.0.1:3300/api/stream?delay=50' | tr -d '\n')" = "chunk1chunk2"
@@ -362,11 +392,13 @@ test -f "$ROOMS"
 VOTES_A=$(node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(String(d.rooms["poll:demo"].a))' "$ROOMS")
 test "$VOTES_A" -ge 1
 
-# CSP (opt-in): every script/style gets the response's nonce, ISR hits included.
+# CSP (opt-in): Nowaki's scripts/styles and nonce() tags get the response's nonce, ISR hits
+# included; raw HTML in a page (/raw-html) gets none, and the render's marker stays internal.
 NOWAKI_CSP=enforce ./target/debug/nowaki start examples/hello --port 3302 &
 CSP_PID=$!
 for i in $(seq 1 20); do curl -sf http://127.0.0.1:3302/ >/dev/null && break; sleep 1; done
 node scripts/csp-e2e.mjs http://127.0.0.1:3302
+node scripts/security-e2e.mjs headers http://127.0.0.1:3302 "nowaki start, NOWAKI_CSP"
 # (the restarted server renders the saved votes)
 curl -sf http://127.0.0.1:3302/poll | grep -q "a: $VOTES_A "
 kill $CSP_PID

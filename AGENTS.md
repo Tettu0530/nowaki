@@ -48,6 +48,7 @@ cargo test --workspace                               # unit + integration + CLI
 # JS / app-level
 pnpm install                                         # workspace deps (frozen in CI)
 node scripts/router-test.mjs                         # router snapshot/unit test
+node scripts/types-test.mjs                          # tsc over the runtime .d.ts (scripts/types-fixture)
 node benchmarks/check-regression.mjs                 # client-JS size gate
 
 # Run the example app end to end
@@ -124,13 +125,23 @@ code locations and CI coverage.
   dev/start, `server/security-headers.mjs` for the adapters, `_headers` for
   static output). Add new defaults to both lists, and never overwrite a header
   the response already set.
-- **The CSP nonce covers everything Nowaki inserts.** `csp.rs` / `server/csp.mjs`
-  stamp `<script>` / `<style>` in HTML responses; client code that inserts a
-  `<style>` (CSS shims, router head/body swaps, boundaries) must set
-  `window.__nowakiNonce` on it. Fetched HTML goes through `router-core.js` `nonceStyles`
-  before `DOMParser` (its document shares this one's CSP, so another response's nonce is a
-  violation as it parses). Re-run the browser tests with
-  `NOWAKI_CSP=enforce` when touching those paths.
+- **The CSP nonce goes only on what Nowaki emits, never on raw HTML** (since 0.20.0). Under
+  `NOWAKI_CSP`, `handler.mjs` `handleRequest` renders inside `server/nonce.mjs`
+  `withCspMarker`: a random marker per render, written by `nonceAttr()` on every `<script>` /
+  `<style>` Nowaki emits (`document.mjs`, `render.mjs`, page scripts, the early-stream redirect)
+  and returned by the public `nonce()`, and named in the internal `x-nowaki-csp-marker` header.
+  `csp.rs` / `server/csp.mjs` replace only `nonce="<marker>"` with the response's nonce and drop
+  the header; a response without a marker keeps its body byte for byte. Never stamp by tag name,
+  never emit a tag of ours without `nonceAttr()` (a new emitter in Rust takes the marker, as
+  `start.rs::assemble` does), and never let the marker reach a browser (ISR entries keep it
+  server-side; `assemble`, `cached_response` and the Cloudflare cache pass it to the layer).
+  Client code that inserts a `<script>` / `<style>` (CSS shims, the toolbar, HMR) sets
+  `window.__nowakiNonce`; tags from fetched HTML get it only through `router-core.js`
+  `carryNonces` (they carried that response's nonce, read from its CSP header) and `hasNonce`,
+  never by tag name. `islands.js` imports only URLs under its own directory (`/islands/` too in
+  dev) and reads its own `#nowaki-runtime` tag (the last one loading `import.meta.url`), not the
+  first match. Re-run `csp-test`, `csp-e2e` and the browser tests with `NOWAKI_CSP=enforce` when
+  touching those paths.
 - **Live handlers see only allowlisted request headers.** `live::context_headers`
   picks cookie / authorization / accept-language / user-agent and the public
   host from the upgrade; `live.authorize` runs after the signature check and
@@ -141,10 +152,16 @@ code locations and CI coverage.
   dev/start return 404 instead of proxying it.
 - **The dev MCP stays loopback-only and dev-only.** `/__nowaki/mcp`
   (`crates/nowaki/src/mcp.rs`) answers only a loopback peer with a loopback
-  `Host` and `Origin`, also under `--host`; only `nowaki dev` mounts it. Keep
+  `Host` and `Origin`, also under `--host` / `--host <addr>`; only `nowaki dev` mounts it. Keep
   its tools read-only. The dev toolbar's `/__nowaki/devtools` sits behind the
   same gate and stays read-only too; the toolbar is loaded only by dev `hmr.js`. Dev errors reach its log from the sidecar through a
   stdout line carrying `NOWAKI_PUBLISH_TOKEN`, like `publish()`.
+- **The dev `Host` check follows the bound socket.** `crates/nowaki/src/listen.rs`
+  resolves `--host [addr]` / `NOWAKI_HOST` / `PORT`; `listen::is_exposed` reads exposure from
+  the bound address, so `--host 127.0.0.1` stays loopback-only. Not exposed: `dev.rs`
+  `host_guard` accepts only `localhost` / `127.0.0.1` / `[::1]`. Exposed: IP literals,
+  `localhost`, `*.localhost`, `*.local` and `NOWAKI_DEV_ALLOWED_HOSTS` (`*` for any). MCP and
+  devtools check the peer address on top and stay loopback-only.
 - **`publish()` has no network endpoint.** The sidecar reaches the Rust hub only
   through its stdout with `NOWAKI_PUBLISH_TOKEN`; keep it that way, and keep the
   topic caps in `live.rs` and `live.mjs` in step.
@@ -153,8 +170,9 @@ code locations and CI coverage.
   sidecar hop unless `NOWAKI_TRUST_PROXY` is set; new client-facing `x-nowaki-*`
   request headers must be added to its allowlist. Adapter runtimes (Node/Edge)
   apply the same host trust in `server/origin.mjs` (`browserHost`) for CSRF
-  checks — `NOWAKI_TRUST_PROXY`, loopback sidecar `Host`, Vercel `x-forwarded-host`,
-  otherwise `Host`; do not derive the comparison host from `Origin`.
+  checks — `NOWAKI_TRUST_PROXY`, a loopback `Host` only on the sidecars that call
+  `trustSidecarHop()` (the Rust hop; the node / bun / deno adapters never do), Vercel
+  `x-forwarded-host`, otherwise `Host`; do not derive the comparison host from `Origin`.
 - **Client-supplied Jetstream state is used only after its signature verifies**
   (`live.mjs` checks before every render and handler run); do not skip or bypass
   that path. The POST transport (`server/live-event.mjs`, `/__nowaki/live-event`)
@@ -201,7 +219,7 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
   `dist/route-js.json` as the last build figure) and `live` (`LiveHub::stats`).
 - **Dev toolbar** — `packages/nowaki-runtime/client/toolbar.js` (plain DOM in an open Shadow DOM
   root appended to `<html>`, outside `<body>`; a constructed stylesheet, or a nonced `<style>`),
-  imported on idle by `client/hmr.js` unless `data-toolbar="0"` (`render.mjs` `HMR_SCRIPT`, from
+  imported on idle by `client/hmr.js` unless `data-toolbar="0"` (`render.mjs` `hmrScript`, from
   `--no-toolbar` / `NOWAKI_TOOLBAR=0`, set in `main.rs`) or `localStorage["nowaki:toolbar"]`
   is `"off"`. Data: `GET /__nowaki/devtools?url=` (`mcp.rs` `devtools`, the same functions as the
   MCP tools, the same `request_allowed` gate; listed in `forward::is_internal_path`). Timings come
@@ -248,7 +266,7 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
   `p:<browser path>` through `cdnTag`: percent-encoded, `h:<hash>` past 256 bytes, the same on emit
   and purge); `purge` lazily imports `@vercel/functions` and calls `dangerouslyDeleteByTag` (16 tags
   per call, raced against a 2 s timeout), warning once when the package is missing.
-  `vercel-build.mjs` `copyWithDeps` copies the package and its dependencies into the function when
+  `vercel-build.mjs` `installPackages` copies the package and its dependencies into the function when
   the app has it. Behavior per server:
 
   | Server | Tag header | Purge |
@@ -314,16 +332,32 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
   `server/live.mjs`, `client/live.js`. State on the server, HTML patches over WS;
   `server/live-event.mjs` is the per-event POST transport (all servers, the only
   one on the adapters). `server/live-hub.mjs` is a runtime-neutral JS port of the
-  WS session, not wired into a server yet.
+  WS session, not wired into a server yet. The live.js tag (WS on `nowaki start`, POST on the
+  adapters, none in prerender output; streamed shells carry it whenever the build has live
+  islands) is written by `start.rs` `assemble` and `document.mjs` `liveScript`, checked against
+  `crates/nowaki/tests/fixtures/live-script-cases.json` (`start.rs` tests, `scripts/router-test.mjs`).
 - **Plugins / virtual modules** — `PluginBridge` (`transform`, `compile_tsrx`,
   `resolve_id`, `load`); `NowakiCore::resolve_spec` + the `VirtualResolve` trait.
   The host (`server/plugin-host.mjs`, started by `plugins::spawn` before typegen) also
   normalizes the build-time config with site-config.mjs's `normalizeConfig` and returns it in
   `/caps` (`siteConfig`, under `NOWAKI_SITE_CONFIG=1`), so build / dev / prerender import
-  nowaki.config once. `runtime::check` (`MIN_RUNTIME`) refuses runtimes older than that,
-  so the CLI has no fallback paths for them.
+  nowaki.config once (every config, so an unknown top-level key always fails).
+  `runtime::check` (`MIN_RUNTIME`) refuses runtimes older than that or of another major
+  (`runtime::Version`, SemVer prerelease order), so the CLI has no fallback paths for them.
+  The config is the module's default export (`site-config.mjs` `configOf`; the
+  old `export const config` throws). Top-level keys are `CONFIG_KEYS`, font keys `FONT_KEYS`
+  (both in `site-config.mjs`, listed by `api/config.txt`): a new key goes there, in
+  `config.d.ts` (`NowakiConfig`, `@nowaki-dev/runtime/config`) and in the snapshot together.
 - **Scope hoisting / chunking** — `crates/nowaki-core/src/chunk.rs`.
-- **Deploy adapters** — `crates/nowaki/src/adapter.rs` (+ `server/edge-build.mjs`).
+- **Deploy adapters** — `crates/nowaki/src/adapter.rs` (+ `server/edge-build.mjs`,
+  `server/vercel-build.mjs`). The app's server packages: the server build (`build.rs`
+  `build_server`, `package_of`) lists the packages left as bare imports in `dist/server/` in
+  `server-deps.json` (Node built-ins out); `adapter.rs` `server_deps` adds them to
+  `dist/server/package.json` (installed version; `file:` / `link:` packages vendored to
+  `dist/server/vendor/`), and `vercel-build.mjs` `installPackages` copies them with their
+  dependency closure into the function (npm's layout, a conflicting version nested under its
+  dependent). The Cloudflare worker needs nothing: wrangler bundles it in place. Test:
+  `scripts/server-deps-e2e.mjs` (runs dist/ and the function outside the app).
 - **Images (`?image`, `<Image>`)** — `crates/nowaki-core/src/image.rs` (widths, AVIF via ravif
   + fallback, disk cache, `picture_html` for Markdown), emitted by `build.rs` `emit` (client) and
   `ServerAssets::image_module` (server); dev modules from `transform.rs` `dev_asset_module`,
@@ -349,12 +383,16 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
   entries: `content.rs` (`module`). Tests: `node --test "packages/nowaki-markdoc/test/*.test.mjs"`.
 - **Typed env (`env.ts`)** — `defineEnv` / `validateEnv` / `initServerEnv` in
   `server/env-schema.mjs`, the frozen values behind `@nowaki-dev/runtime/env/server` in
-  `server/env-server.mjs`. Before a build (and at `nowaki dev` startup) `crates/nowaki/src/env_schema.rs`
+  `server/env-server.mjs` (filled through the internal `server/env-store.mjs` `setServerEnv`). Before a build (and at `nowaki dev` startup) `crates/nowaki/src/env_schema.rs`
   runs `server/env-check.mjs` and passes the public values to `NowakiCore::set_public_env`; the server
   build compiles env.ts to `dist/server/env.js` and writes `env-public.json`. Startup validation:
   `app.mjs` `createApp`, `web.mjs` (first request), dev `sidecar.mjs` (first request). Client import
   guard: `build.rs` `emit` and the dev browser transform (`env::is_server_env_module`). Types:
-  `typegen.rs` `render_env`. Tests: `scripts/env-schema-test.mjs`.
+  `typegen.rs` `render_env`. Tests: `scripts/env-schema-test.mjs`. `.env` precedence (`.env`, then
+  `.env.local`, then the real environment) is implemented twice, `server/env.mjs` `loadEnv` and
+  `nowaki_core::env::dotenv_values` (client defines; `main.rs` `load_dotenv_knobs` for `NOWAKI_*`),
+  driven by `crates/nowaki-core/tests/fixtures/dotenv-cases.json` (`tests/dotenv.rs`,
+  `scripts/env-schema-test.mjs`).
 - **Sessions (`ctx.session`)** — `server/session.mjs` (`defineSession`, `configureSessions`,
   `createSession`: WebCrypto only, keys from `NOWAKI_SESSION_SECRET` via HKDF). `context.mjs`
   creates the session on first access (`__sessionMode`: `"crossSite"` / `"live"` make it
@@ -376,8 +414,8 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
   `server/cors.mjs` (`corsPreflight`, `withCorsOnResult`) from `server/handler.mjs`. Separate
   from `server/origin.mjs` CSRF checks. Tests: `scripts/cors-test.mjs`.
 - **Routing config (`basePath`, `trailingSlash`, `redirects`, `rewrites`, `headers`)** —
-  normalized and validated by `server/site-config.mjs`, read before the build (in the plugin
-  host's Node process, `plugins.rs` `spawn`, or by `site.rs` `config` on its own) and
+  normalized and validated by `server/site-config.mjs`, read before the build in the plugin
+  host's Node process (`plugins.rs` `spawn(_, true)`, returned by `Spawned::finish`) and
   written to `dist/server/routing.json` (dev: `.nowaki/routing.json`). The compiler / matcher
   exists twice, `crates/nowaki-core/src/rules.rs` and `server/rules.mjs`, driven by one fixture
   (`crates/nowaki-core/tests/fixtures/rules-cases.json`, run by `tests/rules.rs` and
@@ -423,7 +461,9 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
   caches the string of a frozen htmlAttrs object: keep the per-request work to the split and the
   AsyncLocalStorage `run`). `<Link>` and `href()` (`navigation.js`) add the current locale
   (server: the request's locale state, browser: `data-nowaki-i18n`) unless the href has a locale
-  prefix or `locale={false}`, then the base. `env.i18n` is set by `app.mjs`, `web.mjs` (`routing`, passed by `edge-build.mjs`) and dev `sidecar.mjs`
+  prefix or `locale={false}`, then the base. The reverse, the app path of a URL, is
+  `ctx.routePath` (the path `routeRequest` matched, passed to `makeContext`) and `routePath(url)`
+  in `navigation.js`. `env.i18n` is set by `app.mjs`, `web.mjs` (`routing`, passed by `edge-build.mjs`) and dev `sidecar.mjs`
   (`.nowaki/routing.json`). Content locales: `content.rs` `split_locale` (locales from the routing
   config). Per-locale URLs: `isr-urls.mjs` `localeUrls`, `static-paths.mjs` `localePages`,
   `prerender.rs` `locale_urls` / `locale_404s` / `locale_redirects`; `locale_url` and
@@ -474,7 +514,8 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
   `<meta name="nowaki-view-transition">` and a `@view-transition { navigation: auto }` style
   (cross-document, inside `prefers-reduced-motion: no-preference`) to the head region, so it
   reaches every front that uses `pageMeta` (dev `render.mjs`, `prodDocument` / `prodShell`,
-  `prod-sidecar.mjs` → `start.rs::assemble`) and is nonced like any other `<style>`. Without the
+  `prod-sidecar.mjs` → `start.rs::assemble`) and carries the render's CSP marker (`nonceAttr`), so
+  it gets the response's nonce under `NOWAKI_CSP`. Without the
   export the HTML is byte-identical. Client: `client/router.js` `apply` → `swap` wraps the DOM
   swap (title, `syncHead`, body or slot) in `document.startViewTransition` when
   `router-core.js` `shouldTransition` agrees (opted in, API present, no reduced motion); hydration,
@@ -506,17 +547,46 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
 - Don't commit secrets or `.env`. Only `PUBLIC_*` env reaches the client.
 - Commit messages end with a `Co-Authored-By:` trailer (see git history).
 
+## API snapshots
+
+`api/*.txt` is the public surface (runtime `.d.ts` exports per subpath, route exports,
+file conventions, config keys, CLI flags, env vars, `/__nowaki/*` endpoints, client
+events), generated by `scripts/api-surface.mjs` (format in `api/README.md`). A change
+to any of them updates the snapshot in the same PR: run `node scripts/api-surface.mjs`
+(it also runs `NOWAKI_UPDATE_SNAPSHOTS=1 cargo test -p nowaki --bin nowaki cli_surface`
+for `api/cli.txt`), classify any `[unclassified]` name, and commit the diff. CI runs
+`--check`; from 0.20.0 a removed or changed `[stable]` entry needs the `breaking` PR
+label. Don't edit generated lines by hand, except the section and the text of entries
+in the classified files (`env.txt`, `http.txt`, `client.txt`, `route-exports.txt`).
+A new route export the runtime reads also goes in the route module types of `index.d.ts`
+(`PageModule`, `LayoutModule`, `ApiModule`, `MiddlewareModule`, `IslandModule`). Removed
+conventions (`_error.tsx`, `export const middleware`, `export const config`, lowercase API
+method exports) fail with an error naming the replacement; don't bring back a silent alias.
+Details: [CONTRIBUTING.md § API snapshots](./CONTRIBUTING.md#api-snapshots).
+
+`docs/reference/` (the API reference) is generated, not written: `scripts/gen-reference.mjs`
+builds it from the `.d.ts` JSDoc, the `api/*.txt` snapshots and
+`scripts/gen-reference-data.mjs` (descriptions for env vars, endpoints, cookies, client
+events, file conventions, `create-nowaki` flags). After changing a `.d.ts` comment, a
+snapshot or the data file, run `node scripts/gen-reference.mjs` and commit the pages; CI
+runs `--check`. A new stable env var, endpoint, event or file convention needs a
+description in the data file, or the generator fails. Fix wording in the source, never in
+`docs/reference/`. Details: [CONTRIBUTING.md § API reference](./CONTRIBUTING.md#api-reference).
+
 ## Releasing (maintainers)
 
-Since 0.19.3 the CLI and crates (`Cargo.toml` `[workspace.package]`, the `nowaki`
-crate's `nowaki-core` path-dep version, `packages/nowaki-cli`), `@nowaki-dev/runtime`
-and `create-nowaki` / `create-nowaki-app` share one version and are bumped together;
-`@nowaki-dev/markdoc` (`packages/nowaki-markdoc`) keeps its own semver (0.1.x). The
-CLI refuses a runtime older than its own version (`runtime::MIN_RUNTIME`). The
-scaffold template (`packages/create-nowaki/templates/_shared/package.json`) pins
-that version for both. After bumping, run `pnpm install` so
-`pnpm-lock.yaml` matches (CI uses a frozen lockfile). Then: `cargo publish -p
-nowaki-core` → `-p nowaki`; push a `vX.Y.Z` tag (triggers `release.yml` for the
-CLI binaries); `gh workflow run publish-npm.yml -f package=all` for runtime,
-markdoc, and scaffolders (a version already on npm is skipped, via
-`scripts/ci/npm-publish-if-new.sh`). See [docs/RELEASING.md](docs/RELEASING.md).
+Since 0.19.3 the CLI (`Cargo.toml` `[workspace.package]`, `packages/nowaki-cli`),
+`@nowaki-dev/runtime` and `create-nowaki` / `create-nowaki-app` share one version and
+are bumped together; `@nowaki-dev/markdoc` (`packages/nowaki-markdoc`) keeps its own
+semver (0.1.x). The CLI refuses a runtime older than its own version or of another
+major (`runtime::MIN_RUNTIME`). The scaffold template
+(`packages/create-nowaki/templates/_shared/package.json`) pins that version for both.
+`nowaki-core` is internal and on its own 0.x line (a literal `version` in
+`crates/nowaki-core/Cargo.toml`), pinned with `=` by the `nowaki` crate; bump both
+when its code changed (docs/RELEASING.md). After bumping, run `pnpm install` and `cargo build` so the lockfiles
+match, and `node scripts/release-check.mjs vX.Y.Z --new-tag` (the gate `release.yml`
+runs; tests in `scripts/release-check-test.mjs`). Pushing the `vX.Y.Z` (or
+`vX.Y.Z-rc.N`) tag publishes everything from `release.yml`: npm packages (rc → `next`
+dist-tag), crates, and the GitHub Release; versions already published are skipped, so
+a failed run can be re-run. Never push a tag or publish unless the maintainer asks. See
+[docs/RELEASING.md](docs/RELEASING.md).

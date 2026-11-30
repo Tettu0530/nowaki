@@ -2,6 +2,7 @@
 // tampering, expiry, key rotation, regenerate, the 4 KB limit, store mode, the cross-site and live
 // read-only rules, the missing-secret and prerender errors, and a failing commit rendering the 500
 // page. No server needed.
+// Usage: node scripts/session-test.mjs
 import { createRequire } from "node:module";
 import { handleRequest } from "../packages/nowaki-runtime/server/handler.mjs";
 import { makeContext } from "../packages/nowaki-runtime/server/context.mjs";
@@ -306,7 +307,9 @@ useSessions();
   failSet = true;
   lastError = null;
   const failed = await post("/count", { cookie: `sid=${fresh}` });
-  check("a failing session commit renders the 500 page", failed.status === 500 && /500: store down/.test(await text(failed)), failed.status);
+  // Production: the error reaches onError, the page gets no error text.
+  const failedBody = await text(failed);
+  check("a failing session commit renders the 500 page", failed.status === 500 && failedBody.includes('id="e500">500: <') && /store down/.test(lastError?.message ?? ""), failed.status);
   check("…and sends no session cookie", sessionCookie(failed, "sid") === undefined);
   failSet = false;
 }

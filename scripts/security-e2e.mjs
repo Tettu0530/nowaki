@@ -1,11 +1,19 @@
-// App-layer security regression suite. Deterministically checks defenses for regressions (no Chrome). Called from CI e2e.
+// App-layer security regression suite against examples/hello (no browser). Run by
+// scripts/ci/e2e-dev.sh, e2e-prod.sh and e2e-adapters.sh against a running server:
 //   node scripts/security-e2e.mjs dev  <devBase>  <appRoot>
 //   node scripts/security-e2e.mjs prod <prodBase>
-// Covers (dev + prod unless noted): RPC CSRF, CSWSH, forged live state, the live-event POST gate, server functions,
-//         cross-site writes, sessions (cross-site writes rejected, forged cookies), default headers, config redirects (open redirects, CRLF, the internal
-//         x-nowaki-route-path header). Dev only: arbitrary file read (@fs/ssr-module/.env/
-//         virtual ..), the HMR socket. Prod only: generic 500s, ISR isolation and query-flood
-//         collapsing, /_nowaki/* basename static serving (path traversal).
+//   node scripts/security-e2e.mjs headers <base> [label]
+//   node scripts/security-e2e.mjs headers-worker <workerDir>
+// dev and prod: RPC CSRF and limits, server function hardening, cross-site writes to actions, API
+// and file routes, multipart limits, sessions (cross-site writes rejected, forged cookies),
+// default security headers, config redirects (open redirects, CRLF, the internal
+// x-nowaki-route-path header), CSWSH, forged live state and the live-event POST gate.
+// Dev only: arbitrary file read (@fs, ssr-module, .env, credential files, virtual-module `..`)
+// and the HMR socket. Prod only: generic 500s, ISR isolation, CDN cache headers and query-flood
+// collapsing, /_nowaki/* path traversal.
+// headers / headers-worker: the internal-header sweep and the raw-HTML nonce check against any
+// server or the Cloudflare Worker's fetch handler (which also runs the session and revalidate
+// checks).
 
 import http from "node:http";
 
@@ -93,10 +101,45 @@ async function serverFnHardening(b, m) {
     check("dev: unexpected server function error keeps its message",
       broken.status === 500 && /hunter2/.test(broken.data?.error ?? ""));
   }
+  for (const id of ["__proto__", "constructor", "toString"]) {
+    check(`server function id ${id} is not in the allowlist (404)`, (await rpc({ id, args: [] })).status === 404);
+  }
   check("server function argument count limit (400)",
     (await rpc({ id: "6c90d7dc921a9a3f", args: Array(17).fill(0) })).status === 400);
   check("server function body size limit (413)",
     (await rpc(JSON.stringify({ id: "6c90d7dc921a9a3f", args: ["x".repeat(1100 * 1024)] }))).status === 413);
+}
+
+async function multipartFormGuards(b) {
+  const { FORM_BODY_LIMIT } = await import("../packages/nowaki-runtime/server/multipart.mjs");
+  const boundary = "nowakie2e";
+  const body = `--${boundary}\r\nContent-Disposition: form-data; name="note"\r\n\r\nhi\r\n--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="t.txt"\r\nContent-Type: text/plain\r\n\r\nok\r\n--${boundary}--\r\n`;
+  const ok = await fetch(`${b}/api/upload`, {
+    method: "POST",
+    headers: { "content-type": `multipart/form-data; boundary=${boundary}`, origin: b },
+    body,
+  });
+  const json = await ok.json().catch(() => ({}));
+  check("multipart upload round trip (file + field)", ok.status === 200 && json.hasFile && json.name === "t.txt" && json.field === "hi");
+  // fetch refuses a Content-Length / body length mismatch (undici); use raw http like the limits in
+  // context.mjs expect (oversized Content-Length rejected before the body is read).
+  const huge = await raw(b, "/api/upload", {
+    method: "POST",
+    headers: {
+      "content-type": `multipart/form-data; boundary=${boundary}`,
+      "content-length": String(FORM_BODY_LIMIT + 1),
+      origin: b,
+    },
+    body: "",
+    timeoutMs: 5000,
+  });
+  check("multipart Content-Length over limit (413)", huge.status === 413);
+  const bad = await fetch(`${b}/api/upload`, {
+    method: "POST",
+    headers: { "content-type": "multipart/form-data; boundary=missing", origin: b },
+    body: "not multipart",
+  });
+  check("multipart malformed body (400)", bad.status === 400);
 }
 
 // Page actions and API / file routes reject cross-site non-GET requests by default.
@@ -114,7 +157,8 @@ async function crossSiteWritesRejected(b) {
     (await send("/todos", { "sec-fetch-site": "cross-site" })) === 403);
   check("action: same-origin POST allowed", (await send("/todos", { origin: b })) === 302);
   check("action: POST without Origin (non-browser) allowed", (await send("/todos", {})) === 302);
-  // API routes (0.19): the same rule and the same 403 as actions; `csrf = false` opts out.
+  // API routes (the default since 0.19.3): the same rule and the same 403 as actions;
+  // `csrf = false` opts out.
   const api = (path, h, method = "POST") =>
     fetch(`${b}${path}`, {
       method,
@@ -182,7 +226,32 @@ async function sessionGuards(b) {
   check("session: a forged cookie reads as empty", forged.user === null);
 }
 
-// Default security headers on pages, 404s, and static assets (both modes) and on ISR hits (prod).
+// POST /__nowaki/revalidate: 404 while NOWAKI_REVALIDATE_SECRET is unset (or blank), then only the
+// exact bearer secret, JSON only, no-store. `setSecret(value | undefined)` sets it for the server.
+async function revalidateGate(b, setSecret) {
+  const post = (auth, ct = "application/json") =>
+    fetch(`${b}/__nowaki/revalidate`, {
+      method: "POST",
+      headers: { "content-type": ct, ...(auth ? { authorization: `Bearer ${auth}` } : {}) },
+      body: JSON.stringify({ paths: ["/isr"] }),
+    });
+  const secret = "e2e-revalidate-secret-0123456789abcdef";
+  setSecret(undefined);
+  check("revalidate: 404 while NOWAKI_REVALIDATE_SECRET is unset", (await post(secret)).status === 404);
+  setSecret("  ");
+  check("revalidate: 404 with a blank secret", (await post("")).status === 404);
+  setSecret(secret);
+  check("revalidate: wrong secret 401", (await post("x" + secret.slice(1))).status === 401);
+  check("revalidate: a prefix of the secret 401", (await post(secret.slice(0, -1))).status === 401);
+  check("revalidate: no Authorization 401", (await post(null)).status === 401);
+  check("revalidate: text/plain 415", (await post(secret, "text/plain")).status === 415);
+  const ok = await post(secret);
+  check("revalidate: the secret purges (200, no-store)", ok.status === 200 && /no-store/.test(ok.headers.get("cache-control") || ""));
+  setSecret(undefined);
+}
+
+// Default security headers on each of `paths`: pages and 404s in both modes, plus ISR hits and a
+// static asset in prod.
 async function securityHeadersPresent(b, paths) {
   for (const p of paths) {
     const h = (await fetch(`${b}${p}`)).headers;
@@ -195,8 +264,8 @@ async function securityHeadersPresent(b, paths) {
   }
 }
 
-// Checks that a forged live join gets no patch (rejected by signature verification).
-// The global WebSocket connects without Origin (ws_origin_ok allows it) -> tests the signature alone.
+// A forged live join gets no patch (rejected by signature verification). The global WebSocket
+// connects without Origin (ws_origin_ok allows it), so this tests the signature alone.
 async function liveForgeryRejected(b) {
   const html = await (await fetch(`${b}/live`)).text();
   const tag = html.match(/<nowaki-live\b[^>]*>/)?.[0];
@@ -249,7 +318,6 @@ async function liveEventGate(b) {
   check(`live-event forged signature gets no html (${forged.status})`, forged.status === 403 && !forgedText.includes("html"));
   check("live-event oversized body rejected (413)",
     (await post({}, { ...ev, payload: "x".repeat(70 * 1024) })).status === 413);
-  // The sidecar's internal render hook has no CSRF gate, so the Rust front must not proxy it.
   // The POST runs in its own request: live.authorize sees the request's real cookies.
   const admin = (cookie) =>
     fetch(`${b}/__nowaki/live-event`, {
@@ -261,21 +329,33 @@ async function liveEventGate(b) {
   check(`live-event: live.authorize refuses without the role cookie (${denied.status})`,
     denied.status === 403 && (await denied.json()).error === "forbidden");
   check("live-event: live.authorize allows with role=admin", (await admin("role=admin")).status === 200);
+  // The sidecar's internal render hook has no CSRF gate, so the Rust front must not proxy it.
   const internal = await fetch(`${b}/__nowaki/live-render`, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify(ev) });
   check(`internal /__nowaki/live-render not reachable (${internal.status})`, internal.status === 404);
 }
 
 // Raw request (path sent verbatim): { status, headers, body }.
-function raw(b, path, { method = "GET", headers = {} } = {}) {
+function raw(b, path, { method = "GET", headers = {}, body, timeoutMs } = {}) {
   const u = new URL(b);
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
     const req = http.request({ host: u.hostname, port: u.port, path, method, headers }, (res) => {
-      let body = "";
+      let text = "";
       res.setEncoding("utf8");
-      res.on("data", (c) => (body += c));
-      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body }));
+      res.on("data", (c) => (text += c));
+      res.on("end", () => finish({ status: res.statusCode, headers: res.headers, body: text }));
     });
-    req.on("error", () => resolve({ status: 0, headers: {}, body: "" }));
+    req.on("error", () => finish({ status: 0, headers: {}, body: "" }));
+    if (timeoutMs) req.setTimeout(timeoutMs, () => {
+      req.destroy();
+      finish({ status: 0, headers: {}, body: "" });
+    });
+    if (body !== undefined) req.write(body);
     req.end();
   });
 }
@@ -317,14 +397,32 @@ async function configRoutingSafe(b) {
 
 if (mode === "dev") {
   const enc = encodeURIComponent;
-  // Arbitrary file read surface (canonicalize + allow-root + deny + transformable gates)
-  // A file that exists outside every allowed root, so "blocked" means 403 rather than 404.
+  // Arbitrary file read surface (canonicalize, allowed roots, deny list, transformable gates).
+  // `outside` exists outside every allowed root, so "blocked" means 403 rather than 404.
   const outside = process.platform === "win32" ? "C:/Windows/win.ini" : "/etc/passwd";
   const fsUrl = (p) => `${base}/@fs/${p.replace(/\\/g, "/").replace(/^\//, "")}`;
   check(`@fs arbitrary read blocked (${outside} → 403)`,
     (await statusOf(fsUrl(outside))) === 403);
   check("@fs .env blocked (403)",
     (await statusOf(fsUrl(`${appRoot}/.env`))) === 403);
+  // Credential files under the app root (Wrangler's .dev.vars, registry tokens): never served.
+  {
+    const fs = await import("node:fs");
+    const nodePath = await import("node:path");
+    for (const name of [".dev.vars", ".npmrc"]) {
+      const file = nodePath.join(appRoot, name);
+      if (fs.existsSync(file)) continue;
+      fs.writeFileSync(file, "TOKEN=security-e2e-credential\n");
+      try {
+        const viaFs = await fetch(fsUrl(file));
+        const viaRoot = await fetch(`${base}/${name}`);
+        check(`@fs ${name} blocked (403)`, viaFs.status === 403);
+        check(`${name} not served by the dev fallback`, !(await viaRoot.text()).includes("security-e2e-credential"));
+      } finally {
+        fs.rmSync(file, { force: true });
+      }
+    }
+  }
   check(`ssr-module arbitrary read blocked (${outside} → 403)`,
     (await statusOf(`${base}/__nowaki/ssr-module?path=${enc(outside)}`)) === 403);
   check("ssr-module .env blocked (403)",
@@ -343,10 +441,134 @@ if (mode === "dev") {
     (await wsUpgrade(base, "/__nowaki/hmr", "http://evil.test")) === 403);
 }
 
+// Internal headers never reach a client, on every server: no `x-nowaki-*` response header outside
+// CLIENT_HEADERS, and no `Set-Cookie` next to a shared-cacheable `Cache-Control` (`public` /
+// `s-maxage`). `req(path, init)` returns a Response (fetch against a server, or a Worker's fetch
+// handler called in-process). Each request is also sent with forged internal headers, which must
+// not be echoed back or turn the answer into a shared one.
+// CLIENT_HEADERS: the documented x-nowaki-cache, x-nowaki-slot (the intercepting-route fragment
+// the client router reads; private, no-store), and x-nowaki-mw (set by examples/hello's own
+// _middleware).
+const CLIENT_HEADERS = new Set(["x-nowaki-cache", "x-nowaki-slot", "x-nowaki-mw"]);
+async function internalHeaderSweep(req, label, origin) {
+  const forged = { "x-nowaki-vary": "cookie", "x-nowaki-purge": "/", "x-nowaki-tags": "t", "x-nowaki-route": "/admin", "x-nowaki-route-path": "/secret" };
+  const form = { "content-type": "application/x-www-form-urlencoded", origin };
+  const json = { "content-type": "application/json", origin };
+  const cases = [
+    ["/"], ["/"], ["/about"], ["/isr"], ["/isr"], ["/isr?cb=1"], ["/isr-tagged"], ["/isr-tagged"],
+    ["/vary", { headers: { "accept-language": "de" } }], ["/vary", { headers: { "accept-language": "de" } }],
+    ["/isr-cookie", { headers: { cookie: "user=alice" } }], ["/isr-sets-cookie"], ["/isr-sets-cookie"],
+    ["/stream"], ["/stream-early"], ["/live"], ["/raw-html"], ["/env"], ["/feed.xml"], ["/og/intro.png"], ["/robots.txt"],
+    ["/nope"], ["/boom?boom=1"], ["/old-docs/intro"], ["/p/hello"], ["/photos/1"],
+    ["/photos/1", { headers: { "x-nowaki-intercept": "/photos/@modal" } }],
+    ["/api/hello"], ["/api/echo", { method: "POST", headers: json, body: "{}" }],
+    ["/api/session"], ["/api/session", { method: "POST", headers: form, body: "op=login&user=sweep" }],
+    ["/api/session", { method: "POST", headers: { ...form, origin: "http://evil.test" }, body: "op=inc" }],
+    ["/todos", { method: "POST", headers: { ...form, origin: "http://evil.test" }, body: "text=x" }],
+    ["/__nowaki/health"], ["/__nowaki/boundaries"],
+    ["/__nowaki/fn", { method: "POST", headers: { ...json, "x-nowaki-rpc": "1" }, body: '{"id":"nope","args":[]}' }],
+    ["/__nowaki/revalidate", { method: "POST", headers: { ...json, authorization: "Bearer wrong" }, body: '{"paths":["/"]}' }],
+    ["/__nowaki/live-event", { method: "POST", headers: { ...json, "x-nowaki-live": "1" }, body: "{}" }],
+  ];
+  const home = await (await req("/")).text();
+  const asset = home.match(/\/_nowaki\/[A-Za-z0-9_.-]+\.js/)?.[0];
+  if (asset) cases.push([asset]);
+  let leaks = [];
+  let shared = [];
+  for (const [p, init = {}] of cases) {
+    for (const extra of [{}, forged]) {
+      const r = await req(p, { redirect: "manual", ...init, headers: { ...(init.headers || {}), ...extra } });
+      await r.arrayBuffer().catch(() => {});
+      for (const [k] of r.headers) {
+        if (k.toLowerCase().startsWith("x-nowaki-") && !CLIENT_HEADERS.has(k.toLowerCase())) leaks.push(`${p} ${k}`);
+      }
+      const cc = r.headers.get("cache-control") || "";
+      if (r.headers.get("set-cookie") && /public|s-maxage/i.test(cc)) shared.push(`${p} (${cc})`);
+    }
+  }
+  leaks = [...new Set(leaks)];
+  shared = [...new Set(shared)];
+  check(`${label}: no internal x-nowaki-* response header (${cases.length} requests x2)${leaks.length ? ` leaked: ${leaks.join(", ")}` : ""}`, leaks.length === 0);
+  check(`${label}: no Set-Cookie on a shared-cacheable response${shared.length ? ` (${shared.join(", ")})` : ""}`, shared.length === 0);
+  await rawHtmlNonce(req, label);
+}
+
+// Under NOWAKI_CSP (when the server sends a nonce policy): raw HTML in a page (routes/raw-html.tsx,
+// as if from a CMS) gets no nonce on its inline <script> / <style>, a guessed nonce stays wrong,
+// and every other <script> / <style> (the tags Nowaki emits and the nonce() style) carries the
+// response's nonce.
+async function rawHtmlNonce(req, label) {
+  const r = await req("/raw-html");
+  // Both headers: under report-only, the enforced one is the default `frame-ancestors` policy.
+  const policy = `${r.headers.get("content-security-policy") ?? ""} ${r.headers.get("content-security-policy-report-only") ?? ""}`;
+  const nonce = /'nonce-([0-9a-f]{32})'/.exec(policy)?.[1];
+  const html = await r.text();
+  if (!nonce) return;
+  const tags = html.match(/<(script|style)\b[^>]*>/gi) ?? [];
+  const injected = tags.filter((t) => /id="raw-|evil\.invalid/.test(t));
+  check(`${label}: injected <script> / <style> in raw HTML get no nonce (${injected.length} tags)`,
+    injected.length === 4 && !injected.some((t) => t.includes(`nonce="${nonce}"`)));
+  check(`${label}: Nowaki's tags and nonce() still get it`,
+    tags.filter((t) => !injected.includes(t)).every((t) => t.includes(`nonce="${nonce}"`)) && tags.some((t) => t.includes('id="helper-style"') && t.includes(nonce)));
+  const markers = [...html.matchAll(/nonce="([0-9a-f]{32})"/g)].filter((m) => m[1] !== nonce && m[1] !== "0123456789abcdef0123456789abcdef");
+  check(`${label}: no render marker reaches the page`, markers.length === 0);
+}
+
+// `headers <base> [label]`: only the sweep, against any HTTP server (nowaki start, node / vercel
+// adapters, bun, deno). `headers-worker <workerDir>`: against the Cloudflare Worker's fetch handler.
+if (mode === "headers" || mode === "headers-worker") {
+  if (mode === "headers") {
+    await internalHeaderSweep((p, init) => fetch(`${base}${p}`, init), appRoot || "server", base);
+  } else {
+    const { pathToFileURL } = await import("node:url");
+    const nodePath = await import("node:path");
+    const worker = (await import(pathToFileURL(nodePath.resolve(base, "index.js")).href)).default;
+    const ORIGIN = "https://app.example";
+    const store = new Map();
+    // A stand-in Cache API, so the Worker's ISR store and hit paths run too.
+    const cache = {
+      match: async (k) => store.get(typeof k === "string" ? k : k.url)?.clone(),
+      put: async (k, r) => { store.set(typeof k === "string" ? k : k.url, r.clone()); },
+      delete: async (k) => store.delete(typeof k === "string" ? k : k.url),
+    };
+    globalThis.caches ??= { default: cache, open: async () => cache };
+    const env = {
+      ASSETS: { fetch: async () => new Response("asset", { headers: { "content-type": "text/javascript" } }) },
+      NOWAKI_SESSION_SECRET: "sweep-session-secret-0123456789abcdef",
+      NOWAKI_REVALIDATE_SECRET: "sweep-revalidate-secret-0123456789abcdef",
+    };
+    const ctx = { waitUntil: () => {}, passThroughOnException: () => {} };
+    await internalHeaderSweep((p, init) => worker.fetch(new Request(ORIGIN + p, init), env, ctx), "cloudflare worker", ORIGIN);
+    // Again under NOWAKI_CSP=enforce: the render's marker header stays internal, ISR hits included.
+    process.env.NOWAKI_CSP = "enforce";
+    await internalHeaderSweep((p, init) => worker.fetch(new Request(ORIGIN + p, init), env, ctx), "cloudflare worker, NOWAKI_CSP", ORIGIN);
+    delete process.env.NOWAKI_CSP;
+    // The session and revalidate checks of the server modes, against the Worker: fetch() to
+    // ORIGIN goes to its fetch handler.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (u, init) => (new URL(String(u)).origin === new URL(ORIGIN).origin ? worker.fetch(new Request(u, init), env, ctx) : realFetch(u, init));
+    await sessionGuards(ORIGIN);
+    const login = await fetch(`${ORIGIN}/api/session`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", origin: ORIGIN },
+      body: "op=login&user=w",
+    });
+    check("worker: the session cookie is Secure over https", /;\s*Secure/i.test(login.headers.get("set-cookie") || ""));
+    await revalidateGate(ORIGIN, (v) => {
+      if (v === undefined) delete process.env.NOWAKI_REVALIDATE_SECRET;
+      else process.env.NOWAKI_REVALIDATE_SECRET = v;
+    });
+    globalThis.fetch = realFetch;
+  }
+  console.log(fails ? `\nSECURITY-E2E FAILED (${fails})` : "\nSECURITY-E2E PASSED");
+  await sleep(50);
+  process.exit(fails ? 1 : 0);
+}
+
 // Checks that hold in both modes (dev and prod share the RPC gate, WS origin checks, live
 // signatures, and default headers).
 {
-  // CSRF gate for server function RPC
+  // CSRF gate for server function RPC.
   const fn = `${base}/__nowaki/fn`;
   const post = (h) =>
     fetch(fn, { method: "POST", headers: h, body: JSON.stringify({ id: "6c90d7dc921a9a3f", args: [] }) })
@@ -359,17 +581,19 @@ if (mode === "dev") {
   await forwardedHostIgnored(base);
   await serverFnHardening(base, mode);
   await crossSiteWritesRejected(base);
+  // Multipart upload limits (examples/hello /api/upload).
+  await multipartFormGuards(base);
   await sessionGuards(base);
   await securityHeadersPresent(base, ["/", "/nope"]);
   await configRoutingSafe(base);
 
-  // CSWSH (Origin check on WS upgrade)
+  // CSWSH (Origin check on the WebSocket upgrade).
   check("CSWSH /__nowaki/live cross-origin upgrade rejected (403)",
     (await wsUpgrade(base, "/__nowaki/live", "http://evil.test")) === 403);
   check("WS same-origin upgrade allowed (101)",
     (await wsUpgrade(base, "/__nowaki/live", base)) === 101);
 
-  // forged live state
+  // Forged live state.
   check("forged live join is rejected (no patch)", await liveForgeryRejected(base));
   // The sidecar's internal re-render endpoint trusts its body (state, request context); the public
   // server must never proxy it.
@@ -384,15 +608,18 @@ if (mode === "prod") {
   // nor the built-in fallback used when _500 itself throws.
   const stackLike = /\n\s+at |\(file:\/\/|node:internal/;
   const err500 = await fetch(`${base}/boom?boom=1`);
-  check("prod _500 page has no stack trace", err500.status === 500 && !stackLike.test(await err500.text()));
+  const err500Body = await err500.text();
+  check("prod _500 page has no stack trace", err500.status === 500 && !stackLike.test(err500Body));
+  // The loader threw "Intentional error (_500.tsx demo)": the custom page gets no error text either.
+  check("prod _500 page gets no error message", err500Body.includes("A server error occurred") && !err500Body.includes("Intentional error"));
   const nested = await fetch(`${base}/boom?boom=nested`);
   const nestedBody = await nested.text();
   check(`prod fallback 500 is generic (${JSON.stringify(nestedBody.slice(0, 40))})`,
     nested.status === 500 && nestedBody === "Internal Server Error");
-  // ISR cross-user isolation (accept-language-dependent route /vary)
+  // ISR cross-user isolation (/vary depends on accept-language).
   const get = (lang) =>
     fetch(`${base}/vary`, { headers: { "accept-language": lang } });
-  await get("de-DE"); // first request: learns and stores the de variant
+  await get("de-DE"); // the first request stores the de variant
   const en = await get("en-US");
   const enBody = await en.text();
   const de2 = await get("de-DE");
@@ -414,14 +641,14 @@ if (mode === "prod") {
   check(`ISR page that reads nothing stays public without Vary (${plain.headers.get("cache-control")})`,
     /public, s-maxage=/.test(plain.headers.get("cache-control") || "") && !/accept-language|cookie/i.test(plain.headers.get("vary") || ""));
 
-  // ISR query-flood collapsing (/isr doesn't read the query -> ?cb collapses into one entry)
+  // ISR query-flood collapsing (/isr doesn't read the query, so every ?cb maps to one entry).
   await fetch(`${base}/isr`); // populate
   const f1 = (await fetch(`${base}/isr?cb=1`)).headers.get("x-nowaki-cache");
   const f2 = (await fetch(`${base}/isr?cb=2`)).headers.get("x-nowaki-cache");
   check("ISR query-flood collapses (distinct ?cb served from one entry)",
     /HIT|STALE/.test(f1 || "") && /HIT|STALE/.test(f2 || ""));
 
-  // Prod static assets: /_nowaki/* resolves by basename under dist/client only (start.rs serve_static).
+  // Static assets: /_nowaki/* resolves by basename under dist/client only (start.rs serve_static).
   const home = await (await fetch(`${base}/`)).text();
   const hashed = home.match(/\/_nowaki\/([A-Za-z0-9_.-]+\.js)/)?.[1];
   check("home page references a /_nowaki/*.js asset", Boolean(hashed));

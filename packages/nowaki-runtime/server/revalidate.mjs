@@ -8,7 +8,7 @@
 // request renders fresh. Outside a request the entries go to the Rust front through a stdout line
 // carrying the per-process NOWAKI_PUBLISH_TOKEN (as publish() does), so log output can't purge.
 //
-// An entry is `t:<tag>` or `p:<browser path>`. Paths are expanded from the app path (as written in
+// An entry is `t:<tag>` or `p:<browser path>`. Paths are expanded from the route path (as written in
 // `<Link href>`) to every URL a browser can cache it under: each locale, the basePath, both forms
 // under trailingSlash "ignore". The header encoding (`encodeEntries`) is shared with start.rs
 // through crates/nowaki/tests/fixtures/purge-cases.json.
@@ -47,7 +47,7 @@ export function validTag(tag) {
   return typeof tag === "string" && tag.length > 0 && tag.length <= TAG_MAX && !/[\s,\p{Cc}]/u.test(tag) && wellFormed(tag);
 }
 
-/// Whether `path` is a root-relative app path (`/blog`, not `//host` or `blog`).
+/// Whether `path` is a root-relative route path (`/blog`, not `//host` or `blog`).
 export function validPath(path) {
   return typeof path === "string" && path.length <= PATH_MAX && path[0] === "/" && path[1] !== "/" && path[1] !== "\\" && !/\p{Cc}/u.test(path) && wellFormed(path);
 }
@@ -62,7 +62,7 @@ function wellFormed(s) {
   }
 }
 
-/// Every browser path an app path can be cached under. `cfg`: `{ base, trailingSlash, i18n }`
+/// Every browser path a route path can be cached under. `cfg`: `{ base, trailingSlash, i18n }`
 /// (i18n compiled by i18n.mjs `compileI18n`). The query and fragment are dropped (every query
 /// variant is purged), the path is normalized the way a browser sends it (percent-encoded, dot
 /// segments resolved).
@@ -106,7 +106,8 @@ export function decodeEntries(value) {
   return out;
 }
 
-/// Purges every page tagged `tag` (`export const tags`) from the ISR cache. See index.d.ts.
+/// Purges every page tagged `tag` (`export const tags`) from the ISR cache or the adapter's CDN.
+/// See index.d.ts.
 export function revalidateTag(tag) {
   if (!validTag(tag)) {
     throw new TypeError("revalidateTag(tag): tag must be a string of 1 to 256 characters, without whitespace, commas or control characters");
@@ -114,7 +115,7 @@ export function revalidateTag(tag) {
   add([`t:${tag}`], `revalidateTag(${JSON.stringify(tag)})`);
 }
 
-/// Purges every cached variant of the page at the app path `path`. See index.d.ts.
+/// Purges every cached variant of the page at the route path `path`. See index.d.ts.
 export function revalidatePath(path) {
   if (!validPath(path)) {
     throw new TypeError('revalidatePath(path): path must be a root-relative app path such as "/blog" (at most 2048 characters)');
@@ -192,7 +193,8 @@ function writeLines(lines) {
   for (const line of lines) out.write(`NOWAKI_PURGE ${token} ${line}\n`);
 }
 
-// Encoded lists of at most `max` bytes each (an entry is at most ~6 KB encoded, so each fits).
+// Encoded lists of at most `max` bytes each. An entry longer than `max` on its own (a long path
+// of non-ASCII characters) still becomes a list of its own, over the limit.
 function chunks(entries, max) {
   const out = [];
   let cur = "";
@@ -217,9 +219,15 @@ export function flushPurge(ctx, headers) {
   ctx.__purgeClosed = true;
   const env = S.env;
   if (env?.isrStore) {
-    const [first, ...rest] = chunks(entries, HEADER_MAX);
+    // An entry that doesn't fit the header on its own (a long path of non-ASCII characters
+    // encodes to ~30 KB) goes through stdout, which has no line limit (start.rs).
+    const fits = [];
+    const long = [];
+    for (const e of entries) (encodeOne(e).length <= HEADER_MAX ? fits : long).push(e);
+    const [first, ...rest] = chunks(fits, HEADER_MAX);
     if (first) headers[PURGE_HEADER] = first;
-    if (rest.length) writeLines(rest);
+    const lines = [...rest, ...chunks(long, HEADER_MAX)];
+    if (lines.length) writeLines(lines);
   }
   if (typeof env?.purge === "function") {
     // The context goes along: the Cloudflare cache deletes the paths under the request's origin.
@@ -264,8 +272,10 @@ export function encodeTags(list, file) {
 }
 
 // Read on each request to the endpoint's path only (.env is loaded after this module).
+// Surrounding whitespace is dropped (a trailing space in an env file would otherwise never match
+// the trimmed bearer token); a blank value leaves the endpoint off.
 function revalidateSecret() {
-  return globalThis.process?.env?.NOWAKI_REVALIDATE_SECRET || null;
+  return String(globalThis.process?.env?.NOWAKI_REVALIDATE_SECRET ?? "").trim() || null;
 }
 
 /// Whether `POST /__nowaki/revalidate` is on (NOWAKI_REVALIDATE_SECRET set).
@@ -290,10 +300,10 @@ export async function revalidateEndpoint(ctx) {
   if (Number(ctx.get("content-length")) > BODY_LIMIT) return reply(413, { error: "Payload Too Large" });
   let body;
   try {
-    const text = await ctx.bodyText();
-    if (text.length > BODY_LIMIT) return reply(413, { error: "Payload Too Large" });
-    body = JSON.parse(text);
-  } catch {
+    // Capped while streaming (a chunked body has no Content-Length to check above).
+    body = JSON.parse(await ctx.__bodyText(BODY_LIMIT));
+  } catch (err) {
+    if (err?.status === 413) return reply(413, { error: "Payload Too Large" });
     return reply(400, { error: "Bad Request: invalid JSON" });
   }
   const paths = body?.paths ?? [];

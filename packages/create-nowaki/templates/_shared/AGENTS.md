@@ -13,7 +13,13 @@ npm run build      # nowaki build — production build (dist/client + dist/serve
 npm run start      # nowaki start — serve the production build
 npm run prerender  # nowaki prerender — static export
 npx nowaki upgrade # update nowaki (CLI) + @nowaki-dev/runtime to latest
+npx nowaki upgrade --check  # list what this app must change first (file:line); writes nothing
 ```
+
+Keep `nowaki` and `@nowaki-dev/runtime` at the same version: the CLI refuses a runtime of
+another version line. `nowaki dev` / `nowaki start` listen on `--port`, else `PORT`, else
+3000; `--host` alone listens on all interfaces, `--host <addr>` on one (put the app directory
+before the flag: `nowaki dev . --host`).
 
 While `npm run dev` runs, the dev server also serves a read-only MCP endpoint
 (loopback only) at `http://127.0.0.1:3000/__nowaki/mcp`, with the tools `routes`,
@@ -26,8 +32,9 @@ After an edit or a failing request, check `recent_errors` first.
 ## Project layout
 
 ```
-routes/      file-based routes (pages + API). _layout.tsx, _middleware.ts,
-             _404.tsx, _500.tsx, [slug].tsx, api/*.ts
+routes/      file-based routes (pages + API). _layout.tsx, _middleware.ts
+             (default export), _404.tsx, _500.tsx (the server error page;
+             `_error.tsx` is refused), [slug].tsx, api/*.ts
              (name)/ = route group: no URL segment, its own _layout /
              _middleware for the files inside it (group middleware skips 404s)
              @name/ = parallel route slot: the parent dir's _layout gets
@@ -42,7 +49,8 @@ lib/         shared server code
 actions/     "use server" RPC modules (optional)
 content/     content collections (optional), declared in content/config.ts
 public/      files served as-is at their own path (favicon.ico, robots.txt)
-nowaki.config.mjs   site, fonts, images, routing rules, i18n, plugins (optional)
+nowaki.config.mjs   site, fonts, images, routing rules, i18n, plugins (optional;
+             the default export, typed with defineConfig)
 env.ts       typed env schema (optional)
 session.ts   ctx.session options (optional)
 ```
@@ -67,7 +75,7 @@ session.ts   ctx.session options (optional)
    import type { LoaderContext, PageProps } from "@nowaki-dev/runtime";
    export const loader = async ({ params }: LoaderContext) => ({ post: await db.post(params.slug) }); // server-only
    export async function action(ctx: LoaderContext) {  // runs on non-GET requests
-     const form = await ctx.formData();
+     const form = await ctx.formData();            // FormData; String(form.get("x") ?? "") for text
      return ctx.redirect("/blog");                 // Post/Redirect/Get
    }
    export default function Post({ data }: PageProps<typeof loader>) { return <article><h1>{data.post.title}</h1></article>; }
@@ -76,8 +84,16 @@ session.ts   ctx.session options (optional)
    `params.path` is the array `["a","b","c"]`. Add `export const revalidate = 60`
    (seconds) to a route for ISR: the HTML is cached and regenerated in the
    background when stale (don't put per-user data on an ISR page).
-5. **API routes** are `routes/api/*.ts` with per-method exports; return a value
-   (JSON-encoded) or a `Response`:
+   `ctx.formData()` returns `FormData` for urlencoded and `multipart/form-data`
+   bodies (file inputs arrive as `File`; treat `File.name` as untrusted), capped
+   at 10 MiB (`NOWAKI_FORM_BODY_LIMIT`, also for `bodyText()` / `bodyJson()`).
+   `ctx.routePath` is the path without basePath and locale prefix.
+5. **API routes** are `routes/api/*.ts` with per-method exports (uppercase: `GET`,
+   `POST`, ...); return a value (JSON-encoded) or a `Response`. `PageModule`,
+   `LayoutModule`, `ApiModule`, `MiddlewareModule` and `IslandModule` from
+   `@nowaki-dev/runtime` type every route export
+   (`export const revalidate: PageModule["revalidate"] = 60`). A lowercase method
+   export (`get`) is an error. Cross-site writes are rejected (see Security):
    ```ts
    export const GET = (ctx) => ctx.json({ ok: true });
    export const POST = async (ctx) => ctx.json({ got: await ctx.bodyJson() });
@@ -183,9 +199,11 @@ session.ts   ctx.session options (optional)
     `site` in nowaki.config for absolute URLs and the generated `/sitemap.xml` and
     `/robots.txt`.
 14. **Routing config** in `nowaki.config.mjs` (sources use the route syntax),
-    applied by `nowaki dev`, `nowaki start`, and every adapter:
+    applied by `nowaki dev`, `nowaki start`, and every adapter. `defineConfig` types
+    it; an unknown key is an error (with a "did you mean" hint):
     ```js
-    export default {
+    import { defineConfig } from "@nowaki-dev/runtime/config";
+    export default defineConfig({
       site: "https://example.com",
       basePath: "/docs",                  // everything lives under /docs
       trailingSlash: "never",             // or "always" / "ignore" (default)
@@ -193,7 +211,7 @@ session.ts   ctx.session options (optional)
       rewrites: [{ source: "/p/[slug]", destination: "/blog/[slug]" }],
       headers: [{ source: "/api/[...rest]", headers: { "cache-control": "no-store" } }],
       i18n: { locales: ["en", "ja"], defaultLocale: "en", detect: true },
-    };
+    });
     ```
     Under `basePath`, `<Link>` and `ctx.redirect` add the base; rules are relative
     to it. With `i18n`, non-default locales get a prefix (`/ja/about`; `detect`
@@ -202,7 +220,8 @@ session.ts   ctx.session options (optional)
     `<Link href="/about">` keeps the current locale; `<Link locale="ja">` switches
     it. For URLs `<Link>` doesn't build (form actions, `fetch`), use `href("/x")`
     from `@nowaki-dev/runtime/navigation`, which adds the locale and base the same
-    way. Don't concatenate `import.meta.env.BASE_URL` by hand. `nowaki dev`
+    way; `routePath(url)` (same module) and `ctx.routePath` go the other way, the
+    app path without base and locale. Don't concatenate `import.meta.env.BASE_URL` by hand. `nowaki dev`
     reads nowaki.config at startup: restart it after a change.
 15. **Sessions** — `ctx.session` (and `getContext().session`) is an encrypted
     cookie: `await ctx.session.get("userId")`, `set`, `delete`. Call
@@ -230,7 +249,7 @@ session.ts   ctx.session options (optional)
     `/__nowaki/health` answers `{"status":"ok"}` for load balancers.
 19. **Dev toolbar and HMR** — `nowaki dev` keeps island state across edits (Fast
     Refresh; adding or removing a hook remounts), updates CSS without a reload, and
-    re-renders the page in place on route / layout edits. Its toolbar (bottom right)
+    re-renders the page in place on route / layout edits. Its toolbar (bottom left)
     shows the route, layouts and timings, the page's islands, first-load JS against
     `budget`, ISR settings, live connections and errors. Turn it off with
     `nowaki dev --no-toolbar` or `NOWAKI_TOOLBAR=0`.
@@ -241,6 +260,7 @@ session.ts   ctx.session options (optional)
   Use `nowaki start` or a deploy adapter output in production.
 - **Secrets stay server-side.** Only `PUBLIC_*` (and `MODE`) reach the browser. Copy
   `.env.example` to `.env` and keep database URLs, API keys, and tokens unprefixed.
+  `.env.local` overrides `.env`, and the real environment overrides both.
   To validate them, declare them in `env.ts` at the app root with `defineEnv({ server,
   public })` from `@nowaki-dev/runtime/env` and a Standard Schema per variable; the
   build fails on a missing or invalid one. Read server values with
@@ -258,9 +278,17 @@ session.ts   ctx.session options (optional)
   instead of cookies.
 - **Production checklist** (when you deploy): set `NOWAKI_SESSION_SECRET` (at
   least 32 characters) if the app uses `ctx.session`; set `NOWAKI_LIVE_SECRET` if
-  the app uses Jetstream live islands; try `NOWAKI_CSP=report-only` before `enforce`; behind
+  the app uses Jetstream live islands (the cloudflare and vercel adapters refuse live events
+  without it); try `NOWAKI_CSP=report-only` before `enforce`; behind
   a reverse proxy on `nowaki start`, set `NOWAKI_TRUST_PROXY=1` and forward the public
   host as `x-forwarded-host`. See the upstream [SECURITY.md](https://github.com/Tettu0530/nowaki/blob/main/SECURITY.md).
+- **Inline scripts and styles under `NOWAKI_CSP`.** The nonce goes only on Nowaki's own
+  tags and on tags written with `nonce()` from `@nowaki-dev/runtime`
+  (`<style nonce={nonce()}>`); an inline `<script>` / `<style>` in raw HTML (a `head`
+  string, `dangerouslySetInnerHTML`, Markdown) is blocked under `enforce`. For a tag in
+  `head`, return it from `meta()`: `` meta = () => ({ head: `<style nonce="${nonce()}">…</style>` }) ``.
+  Prefer CSS imports, classes and files in `public/`. `nonce()` is server-only: never import
+  it in an island.
 - **Do not embed secrets** in client islands, loaders returned to the page, or static
   prerender output. ISR pages must not include per-user secrets.
 

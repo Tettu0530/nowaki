@@ -18,12 +18,7 @@ pub fn start(root: &Path) -> Result<Pending> {
     let Some(file) = nowaki_core::env::env_file(root) else {
         return Ok(Pending(None));
     };
-    let script = root.join("node_modules/@nowaki-dev/runtime/server/env-check.mjs");
-    if !script.exists() {
-        return Err(anyhow!(
-            "env.ts needs @nowaki-dev/runtime 0.17 or newer (server/env-check.mjs not found)"
-        ));
-    }
+    let script = crate::runtime::script(root, "env-check.mjs", "env.ts")?;
     let child = std::process::Command::new("node")
         .arg(&script)
         .arg(&file)
@@ -57,7 +52,7 @@ pub fn finish(pending: Pending, core: &mut NowakiCore) -> Result<()> {
     Ok(())
 }
 
-/// Validates env.ts on `--skip-build` and checks that `PUBLIC_*` values matches
+/// Validates env.ts on `--skip-build` and checks that the `PUBLIC_*` values match
 /// `dist/server/env-public.json` from the prior build (what the client bundle inlined).
 pub fn finish_skip_build(pending: Pending, root: &Path) -> Result<()> {
     let Some(child) = pending.0 else {

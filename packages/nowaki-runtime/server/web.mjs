@@ -1,5 +1,6 @@
-// Web-standard fetch handler factory for Edge. Uses neither node:http nor runtime file imports;
-// routes/islands/manifest arrive as maps statically imported at build time.
+// Web-standard fetch handler factory for the Cloudflare Workers adapter (the worker entry
+// edge-build.mjs generates calls it). Uses neither node:http nor runtime file imports: routes,
+// islands and the manifest arrive as maps statically imported at build time.
 
 import { resolveSite } from "./seo.mjs";
 import { compileI18n } from "./i18n.mjs";
@@ -11,9 +12,10 @@ import { withSecurityHeaders } from "./security-headers.mjs";
 import { applyCsp } from "./csp.mjs";
 import { setContent, validateContent } from "./content-store.mjs";
 import { initServerEnv } from "./env-schema.mjs";
-import { setServerEnv } from "./env-server.mjs";
+import { setServerEnv } from "./env-store.mjs";
 import { configureSessions, sessionConfigOf } from "./session.mjs";
 import { setBasePath } from "./base-path.mjs";
+import { readBodyWithLimit } from "./body-read.mjs";
 import { traceFromEnv } from "./trace.mjs";
 import { HEALTH_BODY, HEALTH_HEADERS, isHealth } from "./health.mjs";
 import { setRevalidateEnv } from "./revalidate.mjs";
@@ -35,7 +37,7 @@ export function resultToResponse(result, defaults) {
   return withSecurityHeaders(new Response(body, { status: result.status ?? 200, headers }));
 }
 
-// Same rule as live.mjs liveInitialState, without its node:crypto import.
+// live.mjs liveInitialState without rooms, for when `live` has no `initial`.
 function initialState(mod, props) {
   const init = mod.live?.state;
   if (typeof init === "function") return init(props ?? {});
@@ -61,7 +63,7 @@ function installIslandHook(registry, liveRegistry, live) {
         const { state: propState, ...rest } = props;
         const state = propState ?? (live?.initial ?? initialState)(mod, rest);
         const inner = h(Original, { state: live?.view ? live.view(mod, state) : state, __nowakiLiveInner: true });
-        // Without the signing helpers (an older worker entry) the island stays on its initial SSR.
+        // Without `live` (the signing helpers) the island stays on its initial SSR.
         return live ? h("nowaki-live", live.props(name, `L${liveCounter++}`, state), inner) : inner;
       };
     } else if (
@@ -77,14 +79,19 @@ function installIslandHook(registry, liveRegistry, live) {
   };
 }
 
-/// Creates a fetch handler for Edge.
+/// Creates the Worker's fetch handler.
 ///   manifest         : client manifest (islands/runtime/preload)
 ///   modules          : route table file key → statically imported module namespace
 ///   islandComponents : island name → component (default export)
 ///   liveIslands      : live island name → module namespace (default export + `live`)
 ///   routeTable       : scanRoutes equivalent (file is a key of modules)
-///   live             : { render: liveRender, props: liveProps } when there are live islands. Passed
-///                      in by the worker entry so this module never imports node:crypto itself.
+///   serverFunctions  : functions.json (server function id → { module, ... }), keys into modules
+///   live             : { render, props, initial, view } (live.mjs / live-sign.mjs) when there are
+///                      live islands. Passed in by the worker entry so this module never imports
+///                      node:crypto itself.
+///   content          : { raw, config }: content/index.json and the content/config module
+///   site             : nowaki.config `site` (NOWAKI_SITE wins)
+///   fonts            : dist/server/fonts.json, when the app uses `fonts`
 ///   envModule        : the compiled env.ts (dist/server/env.js) when the app has one
 ///   envPublic        : the public values the build inlined (dist/server/env-public.json)
 ///   sessionModule    : the compiled session.ts (dist/server/session.js) when the app has one
@@ -145,7 +152,7 @@ export function createFetchHandler({
   const serverFunctions =
     serverFnTable && Object.keys(serverFnTable).length
       ? {
-          lookup: (id) => serverFnTable[id] ?? null,
+          lookup: (id) => (Object.hasOwn(serverFnTable, id) ? serverFnTable[id] : null),
           importModule: (key) => modules[key],
         }
       : null;
@@ -165,7 +172,8 @@ export function createFetchHandler({
     serverFunctions,
     live:
       live && liveByName.size
-        ? { lookup: (name) => liveByName.get(name) ?? null, render: live.render }
+        ? // Isolates come and go, each with its own random key: refuse events without the secret.
+          { lookup: (name) => liveByName.get(name) ?? null, render: live.render, requireSecret: true }
         : null,
     renderDocument: (args) => prodDocument(manifest, args, { assetBase }),
     renderShell: ({ mod, meta }) => prodShell(manifest, mod, meta, { assetBase }),
@@ -189,7 +197,7 @@ export function createFetchHandler({
   env.trace = traceFromEnv(globalThis.process?.env, { runtime: "workerd" });
 
   // The ISR cache (Cache API) and its purge, only when some page exports `revalidate`: an app
-  // without ISR pages runs exactly as before. Zone credentials come from the latest request's
+  // without ISR pages never touches the Cache API. Zone credentials come from the latest request's
   // bindings (CLOUDFLARE_ZONE_ID / CLOUDFLARE_API_TOKEN), else process.env.
   let latestBindings;
   const cdn =
@@ -224,6 +232,12 @@ export function createFetchHandler({
       return withSecurityHeaders(new Response(request.method === "HEAD" ? null : HEALTH_BODY, { headers: HEALTH_HEADERS }));
     }
     if (typeof bindings?.NOWAKI_SESSION_SECRET === "string") sessionSecret = bindings.NOWAKI_SESSION_SECRET;
+    // The live key (live-sign.mjs) and the refusal without it (live-event.mjs) read process.env:
+    // a NOWAKI_LIVE_SECRET binding counts too, also without populate_process_env.
+    const liveSecret = bindings?.NOWAKI_LIVE_SECRET;
+    if (typeof liveSecret === "string" && liveSecret && globalThis.process?.env && !globalThis.process.env.NOWAKI_LIVE_SECRET) {
+      globalThis.process.env.NOWAKI_LIVE_SECRET = liveSecret;
+    }
     if (cdn) latestBindings = bindings;
     if (envPending) {
       envReady ??= initServerEnv(envModule, envSource(bindings), envPublic).catch((err) => {
@@ -247,7 +261,7 @@ export function createFetchHandler({
       url,
       version: "prod",
       headers,
-      readBody: async () => new Uint8Array(await request.arrayBuffer()),
+      readBody: (limit) => readBodyWithLimit(request, headers, limit),
       routePath: front?.routePath,
     };
     if (isr && isr.eligible(request.method, url.pathname, headers)) return cached(info, front, exec);

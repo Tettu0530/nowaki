@@ -121,7 +121,7 @@ Files starting with `_` do not become URLs; they are convention files with the f
 | `_layout.tsx` | Wraps pages under its directory (nestable, receives `children`) |
 | `_middleware.ts` | Pre-processes requests under its directory (nestable, returning a `Response` short-circuits) |
 | `_404.tsx` | Page for unmatched routes (status 404) |
-| `_500.tsx` / `_error.tsx` | Page for when a loader/render throws (receives `{ error }`, status 500) |
+| `_500.tsx` | Page for when a loader/render throws (receives `{ error }`, status 500) |
 
 ### Data loading (Remix-style loader)
 
@@ -141,14 +141,14 @@ export default function Home({ data }: PageProps<typeof loader>) {
 
 ### LoaderContext and action
 
-Loaders, actions, middleware, and API handlers all receive the same `LoaderContext`. It has the request side (`url`, `params`, `method`, `headers`, `cookies`, `formData()`, `bodyJson()`) and response writers (`status()`, `setHeader()`, `setCookie()`, `redirect()`, `json()`, `html()`, `text()`).
+Loaders, actions, middleware, and API handlers all receive the same `LoaderContext`. It has the request side (`url`, `params`, `method`, `headers`, `cookies`, `formData()` — always `FormData` (urlencoded text fields, or multipart with `File` parts), `bodyJson()`) and response writers (`status()`, `setHeader()`, `setCookie()`, `redirect()`, `json()`, `html()`, `text()`). Oversized `Content-Length` on multipart is rejected with **413** at the Rust front (dev/start) before the sidecar reads the body; otherwise limits are enforced while buffering in the runtime (handlers may still run briefly before a **413**/`RequestBodyError` is mapped).
 
 ```tsx
 // routes/todos.tsx: action runs on non-GET requests (form submissions, etc.)
 export const loader = (ctx) => ({ todos: readTodos(ctx) });
 export async function action(ctx) {
   const form = await ctx.formData();
-  ctx.setCookie("todos", add(form.get("text")));
+  ctx.setCookie("todos", add(String(form.get("text") ?? "")));
   return ctx.redirect("/todos"); // PRG
 }
 ```

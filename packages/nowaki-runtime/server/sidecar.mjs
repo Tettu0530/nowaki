@@ -1,4 +1,5 @@
-// Dev SSR sidecar. Spawned by the Rust dev server; handles page rendering and API routes.
+// Dev SSR sidecar. Spawned by the Rust dev server; renders pages and runs API routes, live island
+// renders (/__nowaki/live-render) and the dev tools' route info (/__nowaki/dev-info).
 // Signals readiness to Rust with "NOWAKI_SIDECAR_READY <port>" on stdout.
 
 import "./exit-with-parent.mjs";
@@ -11,9 +12,12 @@ import path from "node:path";
 import { resolveSite } from "./seo.mjs";
 import { compileI18n, splitLocale } from "./i18n.mjs";
 import { loadEnv } from "./env.mjs";
-import { requestOrigin } from "./origin.mjs";
+import { requestOrigin, requestUrl, trustSidecarHop } from "./origin.mjs";
 import { traceFromEnv } from "./trace.mjs";
 import { HEALTH_BODY, HEALTH_HEADERS, HEALTH_PATH } from "./health.mjs";
+
+// Spawned by `nowaki dev`: a loopback Host is the Rust hop (see origin.mjs).
+trustSidecarHop();
 
 // load .env before routes so routes/loaders can read process.env
 loadEnv();
@@ -27,8 +31,11 @@ const { loadIslandRegistry, renderDocument, renderShell, errorPage } = await imp
 const { handleRequest, sendResult } = await import("./handler.mjs");
 const { liveRender, liveContext, liveShareable, liveSigStatus, LiveForbiddenError } = await import("./live.mjs");
 const { runWithContext, contextReads } = await import("./functions.mjs");
+const { cspOn, markResult, runWithMarker } = await import("./nonce.mjs");
+const { newNonce } = await import("./csp.mjs");
 const { recentRevalidations, setRevalidateEnv } = await import("./revalidate.mjs");
 const { pathToFileURL } = await import("node:url");
+const { configOf } = await import("./site-config.mjs");
 
 const appRoot = process.cwd();
 
@@ -61,7 +68,7 @@ async function ensureContent(version) {
 // env.ts in dev: `nowaki dev` validated it before starting; the renderer imports it (through the
 // Rust transform, so on the first request, once that server is up) and fills env/server.
 const { initServerEnv } = await import("./env-schema.mjs");
-const { setServerEnv } = await import("./env-server.mjs");
+const { setServerEnv } = await import("./env-store.mjs");
 const envFile = ["env.ts", "env.mts", "env.js", "env.mjs"].map((f) => path.join(appRoot, f)).find((f) => existsSync(f));
 let envReady = envFile ? null : true;
 if (!envFile) setServerEnv(null);
@@ -127,7 +134,8 @@ function ensureBasePath() {
 
 const RUST = `http://127.0.0.1:${process.env.NOWAKI_RUST_PORT ?? "3000"}`;
 
-// dev doesn't build, so Rust discovers the server function allowlist. Cached per HMR generation.
+// Dev doesn't build, so the Rust dev server discovers the server function allowlist. Cached per
+// SSR version.
 const fnCache = new Map();
 // A page script's URL in dev: under the app root as its own path, elsewhere (node_modules in a pnpm
 // store, say) through /@fs/.
@@ -275,7 +283,7 @@ const devConfig = await (async () => {
     if (!existsSync(p)) continue;
     try {
       const mod = await import(pathToFileURL(p).href);
-      return mod.default ?? mod.config ?? {};
+      return configOf(mod);
     } catch (err) {
       console.error(`[nowaki] ${name}: ${err?.message ?? err}`);
     }
@@ -351,7 +359,7 @@ const env = {
   serverFunctions: {
     async lookup(id, version) {
       const entries = await serverFnEntries(String(version ?? "0"));
-      return entries[id] ?? null;
+      return Object.hasOwn(entries, id) ? entries[id] : null;
     },
     // dev has no dist, so import sources directly (loader-hooks bridges to the Rust transform).
     importModule: (m, version) =>
@@ -459,7 +467,7 @@ const server = createServer(async (req, res) => {
     if (envReady !== true) await ensureEnv(version);
     await ensureContent(version);
     await ensureSession(version);
-    const url = new URL(req.url, requestOrigin((name) => req.headers[name]));
+    const url = requestUrl(req.url, requestOrigin((name) => req.headers[name]));
     const result = await handleRequest(env, {
       method: req.method,
       url,
@@ -472,8 +480,13 @@ const server = createServer(async (req, res) => {
   } catch (err) {
     console.error("[nowaki ssr]", err);
     reportError("ssr", err, req.url.split("?")[0]);
-    res.writeHead(500, { "content-type": "text/html; charset=utf-8" });
-    res.end(errorPage(String(err?.stack ?? err)));
+    // Outside handleRequest, so its hmr.js tag gets a marker here (NOWAKI_CSP).
+    const message = String(err?.stack ?? err);
+    const marker = cspOn() ? newNonce() : null;
+    const page = { status: 500, headers: { "content-type": "text/html; charset=utf-8" } };
+    const { headers } = marker ? markResult(page, marker) : page;
+    res.writeHead(500, headers);
+    res.end(marker ? runWithMarker(marker, () => errorPage(message)) : errorPage(message));
   }
 });
 

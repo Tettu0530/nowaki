@@ -5,13 +5,16 @@ mod dev;
 mod encoding;
 mod env_schema;
 mod fonts;
+mod form_body;
 mod forward;
 mod front;
+mod listen;
 mod live;
 mod mcp;
 mod obs;
 mod plugins;
 mod prerender;
+mod readiness;
 mod remote_images;
 mod runtime;
 mod security_headers;
@@ -46,11 +49,12 @@ enum Command {
         /// App root directory
         #[arg(default_value = ".")]
         dir: PathBuf,
-        #[arg(short, long, default_value_t = 3000)]
-        port: u16,
-        /// Expose on the LAN (listen on 0.0.0.0, show the Network URL)
-        #[arg(long)]
-        host: bool,
+        /// Port to listen on (default: PORT, else 3000)
+        #[arg(short, long)]
+        port: Option<u16>,
+        /// Address to listen on; `--host` alone listens on all interfaces (0.0.0.0) [default: NOWAKI_HOST, else 127.0.0.1]
+        #[arg(long, value_name = "ADDR", num_args = 0..=1, default_missing_value = listen::ALL_INTERFACES)]
+        host: Option<String>,
         /// Open the default browser after startup
         #[arg(long)]
         open: bool,
@@ -72,11 +76,12 @@ enum Command {
         /// App root directory
         #[arg(default_value = ".")]
         dir: PathBuf,
-        #[arg(short, long, default_value_t = 3000)]
-        port: u16,
-        /// Listen on all interfaces (default: NOWAKI_HOST or 127.0.0.1)
-        #[arg(long)]
-        host: bool,
+        /// Port to listen on (default: PORT, else 3000)
+        #[arg(short, long)]
+        port: Option<u16>,
+        /// Address to listen on; `--host` alone listens on all interfaces (0.0.0.0) [default: NOWAKI_HOST, else 127.0.0.1]
+        #[arg(long, value_name = "ADDR", num_args = 0..=1, default_missing_value = listen::ALL_INTERFACES)]
+        host: Option<String>,
     },
     /// Prerender as a static site (SSG)
     Prerender {
@@ -95,9 +100,12 @@ enum Command {
         /// App root directory
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// Version to update to (default: latest), e.g. --to 0.11.0
+        /// Version or npm dist-tag to update to (default: latest), e.g. --to 1.0.0 or --to next. A version on a newer major first prints a readiness report and installs nothing while it lists something to change
         #[arg(long)]
         to: Option<String>,
+        /// Only print the readiness report for --to (read-only; exits 1 when something must change)
+        #[arg(long)]
+        check: bool,
     },
     /// Generate typed routes (.nowaki/types.d.ts)
     Typegen {
@@ -119,6 +127,8 @@ fn main() -> anyhow::Result<()> {
         } => {
             let root = dunce::canonicalize(&dir)?;
             runtime::check(&root)?;
+            load_dotenv_knobs(&root);
+            let bind = listen::resolve(port, host)?;
             // Read by the dev renderer (server/render.mjs), which the sidecar runs with this
             // environment. Set here, before the runtime starts any other thread.
             if no_toolbar {
@@ -127,12 +137,14 @@ fn main() -> anyhow::Result<()> {
             tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()?
-                .block_on(dev::run(root, port, host, open))
+                .block_on(dev::run(root, bind, open))
         }
         Command::Build { dir, adapter } => {
             let root = dunce::canonicalize(&dir)?;
             runtime::check(&root)?;
-            // The static adapter delegates to prerender (build → temporary server → render each route).
+            load_dotenv_knobs(&root);
+            // The static adapter hands off to prerender (build, a temporary server, then each
+            // route rendered to a file).
             if adapter == Adapter::Static {
                 typegen::write(&root)?;
                 let out = root.join("dist/static");
@@ -188,6 +200,19 @@ fn main() -> anyhow::Result<()> {
                     unvalidated.join(", ")
                 );
             }
+            // Without the secret each instance of these adapters would sign live state with its
+            // own random key, so they refuse live events then (live-event.mjs). A build can't see
+            // the deployment's secrets, so it only reminds.
+            let edge = match adapter {
+                Adapter::Cloudflare => Some("cloudflare"),
+                Adapter::Vercel => Some("vercel"),
+                _ => None,
+            };
+            if let Some(name) = edge.filter(|_| !client.live_islands.is_empty()) {
+                eprintln!(
+                    "[nowaki] warning: the app has live islands: set NOWAKI_LIVE_SECRET (a long random value) in the {name} deployment, or its live events are refused (503)."
+                );
+            }
             match adapter {
                 Adapter::Cloudflare => adapter::emit_cloudflare(&root, &dist)?,
                 Adapter::Vercel => adapter::emit_vercel(&root, &dist)?,
@@ -198,11 +223,13 @@ fn main() -> anyhow::Result<()> {
         Command::Start { dir, port, host } => {
             let root = dunce::canonicalize(&dir)?;
             runtime::check(&root)?;
-            // Rust (axum) serves static files + assembles HTML; the Node prod-sidecar renders components.
+            load_dotenv_knobs(&root);
+            let bind = listen::resolve(port, host)?;
+            // Rust (axum) serves static files and assembles HTML; the Node prod-sidecar renders.
             tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()?
-                .block_on(start::run(root, port, host))
+                .block_on(start::run(root, bind))
         }
         Command::Prerender {
             dir,
@@ -211,6 +238,7 @@ fn main() -> anyhow::Result<()> {
         } => {
             let root = dunce::canonicalize(&dir)?;
             runtime::check(&root)?;
+            load_dotenv_knobs(&root);
             let out = if out.is_absolute() {
                 out
             } else {
@@ -221,9 +249,9 @@ fn main() -> anyhow::Result<()> {
                 .build()?
                 .block_on(prerender::run(root, out, skip_build))
         }
-        Command::Upgrade { dir, to } => {
+        Command::Upgrade { dir, to, check } => {
             let root = dunce::canonicalize(&dir)?;
-            upgrade::run(root, to)
+            upgrade::run(root, to, check)
         }
         Command::Typegen { dir } => {
             let root = dunce::canonicalize(&dir)?;
@@ -327,4 +355,157 @@ fn print_island_hints(core: &nowaki_core::NowakiCore, client_dir: &std::path::Pa
         println!("    {}", ui::dim(&l));
     }
     println!();
+}
+
+/// The `NOWAKI_*` knobs `.env` / `.env.local` set that the environment doesn't: the Node half
+/// (`server/env.mjs` `loadEnv`) reads them from those files, so the Rust half has to as well, or
+/// e.g. a CSP mode in `.env` would turn on the nonces but not the header. Same precedence
+/// (`nowaki_core::env::dotenv_values`). `NOWAKI_HOST` stays out, like `PORT`: the listen address
+/// comes from the shell or the flags.
+fn dotenv_knobs(root: &std::path::Path, is_set: impl Fn(&str) -> bool) -> Vec<(String, String)> {
+    nowaki_core::env::dotenv_values(root, [])
+        .into_iter()
+        .filter(|(k, _)| k.starts_with("NOWAKI_") && k != "NOWAKI_HOST" && !is_set(k))
+        .collect()
+}
+
+/// Applies [`dotenv_knobs`] to this process (and so to the sidecar it starts). Called before the
+/// async runtime starts any other thread.
+fn load_dotenv_knobs(root: &std::path::Path) {
+    for (k, v) in dotenv_knobs(root, |k| std::env::var_os(k).is_some()) {
+        std::env::set_var(k, v);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    fn entry(text: &str, help: &str) -> String {
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        if help.is_empty() {
+            format!("{text}\n")
+        } else {
+            format!("{text}  # {help}\n")
+        }
+    }
+
+    /// One argument as api/cli.txt lists it: flags (or `<NAME>` for a positional), value name,
+    /// default and possible values.
+    fn arg_line(a: &clap::Arg) -> String {
+        let value_name = || {
+            a.get_value_names()
+                .and_then(|v| v.first().map(|n| n.to_string()))
+                .unwrap_or_else(|| a.get_id().to_string().to_uppercase())
+        };
+        let mut line = if a.is_positional() {
+            format!("<{}>", value_name())
+        } else {
+            let mut flags = Vec::new();
+            if let Some(l) = a.get_long() {
+                flags.push(format!("--{l}"));
+            }
+            if let Some(s) = a.get_short() {
+                flags.push(format!("-{s}"));
+            }
+            let mut l = flags.join(" ");
+            if a.get_action().takes_values() {
+                l.push_str(&format!(" <{}>", value_name()));
+            }
+            l
+        };
+        let defaults: Vec<_> = a
+            .get_default_values()
+            .iter()
+            .map(|v| v.to_string_lossy().into_owned())
+            .collect();
+        if !defaults.is_empty() {
+            line.push_str(&format!(" default={}", defaults.join(",")));
+        }
+        let values: Vec<_> = a
+            .get_possible_values()
+            .iter()
+            .filter(|v| !v.is_hide_set())
+            .map(|v| v.get_name().to_string())
+            .collect();
+        if !values.is_empty() && a.get_action().takes_values() {
+            line.push_str(&format!(" values={}", values.join("|")));
+        }
+        line
+    }
+
+    fn add_command(out: &mut String, path: &str, cmd: &clap::Command) {
+        out.push_str(&format!("\n[stable {path}]\n"));
+        let subs: Vec<_> = cmd.get_subcommands().collect();
+        for s in &subs {
+            let about = s.get_about().map(|a| a.to_string()).unwrap_or_default();
+            out.push_str(&entry(&format!("command {}", s.get_name()), &about));
+        }
+        for a in cmd.get_arguments().filter(|a| !a.is_hide_set()) {
+            let help = a.get_help().map(|h| h.to_string()).unwrap_or_default();
+            out.push_str(&entry(&arg_line(a), &help));
+        }
+        // clap's own `help` subcommand mirrors the tree; listing it once is enough.
+        for s in subs.into_iter().filter(|s| s.get_name() != "help") {
+            add_command(out, &format!("{path} {}", s.get_name()), s);
+        }
+    }
+
+    /// The CLI surface for api/cli.txt, from clap's own description of the commands (not the
+    /// rendered help, so it doesn't depend on the terminal or the platform). Help text goes in
+    /// the `#` comment after each entry, so rewording it updates the snapshot without changing a
+    /// command, flag or value.
+    fn cli_surface() -> String {
+        let mut cmd = Cli::command();
+        cmd.build();
+        let mut out = String::from(
+            "# nowaki CLI: commands, flags, value names, defaults and possible values, from clap\n\
+             # (crates/nowaki/src/main.rs). Written by `NOWAKI_UPDATE_SNAPSHOTS=1 cargo test -p nowaki\n\
+             # --bin nowaki cli_surface` (or `node scripts/api-surface.mjs`); `cargo test` fails when\n\
+             # it is out of date. The comment after an entry is its help text. Not covered: the text\n\
+             # of the build report and other output, and the `--version` string.\n",
+        );
+        add_command(&mut out, "nowaki", &cmd);
+        out
+    }
+
+    #[test]
+    fn cli_surface_matches_api_snapshot() {
+        let api = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../api");
+        if !api.is_dir() {
+            return; // a packaged crate, outside the repository
+        }
+        let path = api.join("cli.txt");
+        let got = cli_surface();
+        if std::env::var_os("NOWAKI_UPDATE_SNAPSHOTS").is_some() {
+            std::fs::write(&path, &got).unwrap();
+            return;
+        }
+        let want = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
+        assert!(
+            want == got,
+            "api/cli.txt is out of date. Run `node scripts/api-surface.mjs` (or \
+             NOWAKI_UPDATE_SNAPSHOTS=1 cargo test -p nowaki --bin nowaki cli_surface), review the \
+             diff and commit it.\n--- generated ---\n{got}"
+        );
+    }
+
+    #[test]
+    fn dotenv_knobs_follow_the_dotenv_precedence() {
+        let dir = std::env::temp_dir().join(format!("nowaki-knobs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(".env"),
+            "NOWAKI_LIVE_MAX=5\nNOWAKI_TRUST_PROXY=1\nNOWAKI_HOST=0.0.0.0\nPORT=1\nOTHER=x\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join(".env.local"), "NOWAKI_LIVE_MAX=9\n").unwrap();
+        let got = dotenv_knobs(&dir, |k| k == "NOWAKI_TRUST_PROXY");
+        assert_eq!(got, [("NOWAKI_LIVE_MAX".to_string(), "9".to_string())]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
