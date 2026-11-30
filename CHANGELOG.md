@@ -12,6 +12,16 @@ milestone's worth of work; the codename is noted per entry.
 
 ## [Unreleased]
 
+## [1.0.0-rc.3] — 2026-11-30 · release candidate
+
+Packages: `nowaki`, `@nowaki-dev/runtime`, `create-nowaki` / `create-nowaki-app` 1.0.0-rc.3 on
+the npm `next` tag (crates.io: `nowaki` 1.0.0-rc.3); `nowaki-core` 0.20.2 (internal, pinned
+exactly, unchanged); `@nowaki-dev/markdoc` 1.0.0-rc.2 on `next` (updates `@markdoc/markdoc` to
+0.5.13).
+
+Additive changes to the frozen API (`api/`: `cors` in `nowaki.config` and `<Link prefetch>`),
+so this release candidate restarts the 14-day stability window before 1.0.0 (docs/STABILITY.md).
+
 ### Added
 - **General CORS middleware** — opt-in `cors` in `nowaki.config` (`origins`, `methods`,
   `headers`, `credentials`, `maxAge`). Browsers get `Access-Control-*` on app routes and API
@@ -23,6 +33,9 @@ milestone's worth of work; the codename is noted per entry.
   touch, and a page that never shows one does not download the router any sooner. Save-Data
   and 2g connections skip the viewport fetch. A page with no islands has no client router, so
   there is nothing to prefetch with.
+
+### Security
+- **Updated the `url` crate to 2.5.9** in `Cargo.lock` to address `RUSTSEC-2026-0592`.
 
 ### Documentation
 - The upgrade guide and `nowaki upgrade` docs now run the target version's CLI
