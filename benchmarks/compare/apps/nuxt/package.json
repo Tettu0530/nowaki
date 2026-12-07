@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "marked": "18.2.1",
-    "nuxt": "4.6.4",
-    "vue": "3.5.46",
+    "marked": "18.4.0",
+    "nuxt": "4.7.1",
+    "vue": "3.5.47",
     "zod": "4.6.7"
   }
 }
