@@ -12,6 +12,10 @@ milestone's worth of work; the codename is noted per entry.
 
 ## [Unreleased]
 
+### Security
+- **Updated the `serde_json` crate to 1.0.157** in `Cargo.lock` to address `RUSTSEC-2026-0649`,
+  `RUSTSEC-2026-0650` and `RUSTSEC-2026-0659`.
+
 ## [1.0.0-rc.3] — 2026-11-30 · release candidate
 
 Packages: `nowaki`, `@nowaki-dev/runtime`, `create-nowaki` / `create-nowaki-app` 1.0.0-rc.3 on
