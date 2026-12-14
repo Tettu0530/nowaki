@@ -464,6 +464,46 @@ const text = async (res) => res.body ?? (await new Response(res.stream).text());
   check("layout meta: the 404 page's own title wins over the layouts'", missing.status === 404 && missing.title === "Missing" && missing.lang === "en");
 }
 
+// A page loader that returns a result (ctx.redirect() / json() / html() / text(), a Response)
+// answers with it: the page and its meta() never run, also when the page wouldn't throw on it.
+{
+  const rendered = [];
+  const page = (name, loader, extra = {}) => ({
+    loader,
+    meta: () => (rendered.push(`meta ${name}`), {}),
+    default: ({ data }) => (rendered.push(name), h("p", null, String(data?.title ?? "page"))),
+    ...extra,
+  });
+  const lm = {
+    "routes/redir.tsx": page("redir", (ctx) => ctx.redirect("/login", 303)),
+    "routes/json.tsx": page("json", (ctx) => ctx.json({ ok: true }, { status: 201 })),
+    "routes/text.tsx": page("text", (ctx) => ctx.text("plain")),
+    "routes/resp.tsx": page("resp", () => new Response("gone", { status: 410, headers: { "x-r": "1" } })),
+    "routes/stream.tsx": page("stream", (ctx) => ctx.redirect("/s"), { streaming: true }),
+    "routes/data.tsx": page("data", () => ({ title: "Data" })),
+  };
+  const lt = {
+    routes: Object.keys(lm).map((file) => ({ file, segments: [{ lit: file.slice(7, -4) }], dir: "", isApi: false })),
+    layouts: [],
+    middleware: [],
+  };
+  const lenv = { ...env, routeTable: async () => lt, importModule: async (f) => lm[f] };
+  const get = (p) => handleRequest(lenv, { method: "GET", url: new URL(`http://x.test${p}`), headers: {}, version: 1 });
+  const redir = await get("/redir");
+  check("loader result: ctx.redirect() answers with the redirect", redir.status === 303 && redir.headers.location === "/login");
+  const json = await get("/json");
+  check("loader result: ctx.json() answers with its body and status", json.status === 201 && json.body === '{"ok":true}' && json.headers["content-type"].startsWith("application/json"));
+  const txt = await get("/text");
+  check("loader result: ctx.text() answers with the text", txt.status === 200 && txt.body === "plain");
+  const resp = await get("/resp");
+  check("loader result: a Response answers with its status, headers and body", resp.status === 410 && resp.headers["x-r"] === "1" && (await text(resp)) === "gone");
+  const streamed = await get("/stream");
+  check("loader result: streaming = true redirects before the shell", streamed.status === 302 && streamed.headers.location === "/s");
+  check("loader result: neither the page nor its meta() ran", rendered.length === 0);
+  const data = await get("/data");
+  check("loader result: plain data still renders the page", data.status === 200 && data.body.includes("<p>Data</p>") && rendered.includes("data"));
+}
+
 if (failures) {
   console.error(`${failures} failure(s)`);
   process.exit(1);
