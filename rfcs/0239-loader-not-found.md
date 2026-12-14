@@ -117,8 +117,8 @@ of a page render. No client JS change.
   file convention; it can come later on top of this.
 - **Doing nothing**: every dynamic page keeps its own copy of the not-found UI.
 
-## Unresolved questions
+## Resolved questions
 
-- Layout loaders: should `ctx.notFound()` work there too? #238 keeps layout loader results as
-  data, so this RFC leaves layouts out.
-- Should the 404 page see which URL was asked for and why (`props.url` is there already)?
+- Layout loaders: out of scope. They keep their return value as the layout's `data`, as #238
+  left them, so `ctx.notFound()` works from page loaders, actions and middleware only.
+- The 404 page gets no extra props: `props.url` already says which URL was asked for.
