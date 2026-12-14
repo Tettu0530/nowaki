@@ -117,9 +117,7 @@ JSDoc in `navigation.d.ts`.
   can't express `replace`.
 - **Doing nothing**: islands keep using `location.assign`, with full page loads.
 
-## Unresolved questions
+## Resolved questions
 
-- A `refresh()` (re-fetch the current page and swap it, like Next.js `router.refresh()`), for
-  after a server function changes data. Useful, but separate; it could join this RFC.
-- Should `navigate` accept `{ scroll: false }` (keep the scroll position)? Links have no such
-  option today.
+- `refresh()` (re-fetch and swap the current page): left to a separate RFC.
+- `{ scroll: false }`: not added. Links have no such option either; it can come later for both.
