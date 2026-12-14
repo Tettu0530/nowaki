@@ -9,9 +9,9 @@
 # the scan found it.
 
 [stable]
-<METHOD>: ApiHandler (API / file routes: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, ... as ApiModule lists them; uppercase only, a lowercase export is an error)  # packages/nowaki-runtime/server/handler.mjs
+<METHOD>: ApiHandler (API / file routes: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, ... as ApiModule lists them; uppercase only, a lowercase export is an error)  # packages/nowaki-runtime/server/api-route.mjs
 action: Action (page)  # packages/nowaki-runtime/server/handler.mjs
-bodyAttrs: DocumentAttrs (page, layout)  # packages/nowaki-runtime/server/document.mjs, packages/nowaki-runtime/server/handler.mjs
+bodyAttrs: DocumentAttrs (page, layout)  # packages/nowaki-runtime/server/document-meta.mjs, packages/nowaki-runtime/server/document.mjs
 budget: RouteBudget (page; a literal, read from the AST)  # crates/nowaki-core/src/budget.rs
 client:idle: boolean (island usage)  # packages/nowaki-runtime/server/island-directive.mjs
 client:load: boolean (island usage)  # packages/nowaki-runtime/server/island-directive.mjs
@@ -19,21 +19,21 @@ client:media: string (island usage)  # packages/nowaki-runtime/server/island-dir
 client:only: boolean (island usage)  # packages/nowaki-runtime/server/island-directive.mjs
 client:visible: boolean (island usage)  # packages/nowaki-runtime/server/island-directive.mjs
 csrf: Csrf (page with an action, API and file routes)  # packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/sidecar.mjs
-default: component | ApiHandler | Middleware (page, layout, slot, _404, _500, loading, error, island; API / file route fallback; _middleware)  # packages/nowaki-runtime/server/app.mjs, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/isr-urls.mjs, packages/nowaki-runtime/server/live.mjs, packages/nowaki-runtime/server/render.mjs, packages/nowaki-runtime/server/web.mjs
-head: string (page, layout; PageModule / LayoutModule)  # packages/nowaki-runtime/server/document.mjs, packages/nowaki-runtime/server/handler.mjs
-htmlAttrs: DocumentAttrs (page, layout)  # packages/nowaki-runtime/server/document.mjs, packages/nowaki-runtime/server/handler.mjs
-lang: string (page, layout; PageModule / LayoutModule)  # packages/nowaki-runtime/server/document.mjs, packages/nowaki-runtime/server/handler.mjs
+default: component | ApiHandler | Middleware (page, layout, slot, _404, _500, loading, error, island; API / file route fallback; _middleware)  # packages/nowaki-runtime/server/api-route.mjs, packages/nowaki-runtime/server/app.mjs, packages/nowaki-runtime/server/error-pages.mjs, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/isr-urls.mjs, packages/nowaki-runtime/server/live.mjs, packages/nowaki-runtime/server/render.mjs, packages/nowaki-runtime/server/slots.mjs, packages/nowaki-runtime/server/web.mjs
+head: string (page, layout; PageModule / LayoutModule)  # packages/nowaki-runtime/server/document-meta.mjs, packages/nowaki-runtime/server/document.mjs, packages/nowaki-runtime/server/locale-meta.mjs
+htmlAttrs: DocumentAttrs (page, layout)  # packages/nowaki-runtime/server/document-meta.mjs, packages/nowaki-runtime/server/document.mjs, packages/nowaki-runtime/server/locale-meta.mjs
+lang: string (page, layout; PageModule / LayoutModule)  # packages/nowaki-runtime/server/document-meta.mjs, packages/nowaki-runtime/server/document.mjs, packages/nowaki-runtime/server/locale-meta.mjs
 live: Live (island)  # crates/nowaki-core/src/live_hint.rs, packages/nowaki-runtime/server/app.mjs, packages/nowaki-runtime/server/live.mjs, packages/nowaki-runtime/server/render.mjs, packages/nowaki-runtime/server/web.mjs
-loader: Loader (page, layout, slot)  # packages/nowaki-runtime/server/handler.mjs
-meta: Meta | MetaFn (page, layout)  # packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/isr-urls.mjs
+loader: Loader (page, layout, slot)  # packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/slots.mjs
+meta: Meta | MetaFn (page, layout)  # packages/nowaki-runtime/server/document-meta.mjs, packages/nowaki-runtime/server/isr-urls.mjs
 prerender: boolean, false opts out (page, file route; PageModule / ApiModule)  # packages/nowaki-runtime/server/static-paths.mjs
-revalidate: Revalidate (ISR page)  # packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/isr-urls.mjs, packages/nowaki-runtime/server/sidecar.mjs
+revalidate: Revalidate (ISR page)  # packages/nowaki-runtime/server/cache-headers.mjs, packages/nowaki-runtime/server/isr-urls.mjs, packages/nowaki-runtime/server/sidecar.mjs
 scripts: PageScripts (page, layout; read from the AST)  # crates/nowaki-core/src/page_scripts.rs, packages/nowaki-runtime/server/sidecar.mjs
 sitemap: boolean, false opts out (page)  # packages/nowaki-runtime/server/isr-urls.mjs
 staticPaths: StaticPaths (dynamic page, file route)  # packages/nowaki-runtime/server/isr-urls.mjs, packages/nowaki-runtime/server/static-paths.mjs
 streaming: Streaming (page)  # crates/nowaki-core/src/budget.rs, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/sidecar.mjs
-tags: RouteTags (ISR page)  # packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/sidecar.mjs
-title: string (page, layout; PageModule / LayoutModule)  # packages/nowaki-runtime/server/document.mjs, packages/nowaki-runtime/server/handler.mjs
+tags: RouteTags (ISR page)  # packages/nowaki-runtime/server/cache-headers.mjs, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/sidecar.mjs
+title: string (page, layout; PageModule / LayoutModule)  # packages/nowaki-runtime/server/document-meta.mjs, packages/nowaki-runtime/server/document.mjs
 viewTransition: ViewTransition (page)  # packages/nowaki-runtime/server/document.mjs
 
 [ignored]

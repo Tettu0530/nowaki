@@ -82,7 +82,7 @@ export function isrUrls(env, { max = 1024 } = {}) {
 
 /// The URLs the generated sitemap.xml lists: every page, except ones that opt out with
 /// `export const sitemap = false` or are noindex by their static `meta.robots`. The robots value
-/// combines like the page's document metadata (handler.mjs `documentMeta`): the layouts' `meta`
+/// combines like the page's document metadata (document-meta.mjs `documentMeta`): the layouts' `meta`
 /// objects root → nested, then the page's, the last one setting `robots` winning. A `meta`
 /// function needs a request, so it isn't run here: such a module counts as not setting `robots`.
 export function sitemapUrls(env, version) {

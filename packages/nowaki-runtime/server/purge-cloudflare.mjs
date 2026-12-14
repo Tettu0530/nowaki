@@ -15,7 +15,7 @@
 //
 // What is stored: a response the handler marked shareable, by the same signals `nowaki start` reads
 // (`x-nowaki-revalidate`, `x-nowaki-vary`), status 200, no Set-Cookie, and a `public, s-maxage`
-// Cache-Control (handler.mjs `sharedCacheHeaders` makes a page that read cookies, authorization or
+// Cache-Control (cache-headers.mjs `sharedCacheHeaders` makes a page that read cookies, authorization or
 // the raw request `private`). Streamed pages are not stored, as under `nowaki start`.
 //
 // Keys. A page that varies on nothing is stored at `<origin><path>` (the query is dropped, as
