@@ -111,9 +111,9 @@ gap), and the scaffold templates' root layout (`create-nowaki`), which could sho
   `title: "Acme"` would then print "Acme — Acme" on the home page, which is why Next.js doesn't.
 - **Doing nothing**: every page keeps writing the suffix.
 
-## Unresolved questions
+## Resolved questions
 
-- Should a page be able to set `titleTemplate` for its own title (rule 3)? It reads oddly, but
-  Next.js doesn't allow it either.
-- Should Open Graph titles get the template (rule 5)? Next.js applies `openGraph.title.template`
-  separately; this RFC leaves Open Graph alone.
+- A page's own `titleTemplate`: only `false` has an effect there (opting out of the layouts'
+  template); a string is ignored with a dev warning (rule 3).
+- Open Graph and Twitter titles don't get the template (rule 5); `openGraph.title` still
+  overrides them as today.
