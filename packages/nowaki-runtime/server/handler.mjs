@@ -535,6 +535,10 @@ async function renderRoute(env, table, match, mod, ctx, version, path) {
     } finally {
       tr?.end(tok);
     }
+    // `return ctx.redirect(…)` / json() / html() / text() or a Response answers the request
+    // instead of the page; it never reaches the page as `data` (PageProps leaves it out).
+    const res = toResult(data);
+    if (res) return res;
   }
   const tok = tr?.begin("render", "render");
   // try / finally adds no frame, so an untraced render pays nothing for it.

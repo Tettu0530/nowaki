@@ -12,6 +12,14 @@ milestone's worth of work; the codename is noted per entry.
 
 ## [Unreleased]
 
+### Fixed
+- **A page loader that returns `ctx.redirect()`, `ctx.json()` / `html()` / `text()` or a
+  `Response` answers with it.** The page used to render with the result object as its `data`
+  (status 200). A redirect still happened when the page threw on that object, which hid the bug
+  in most apps. This is what the data guide and `PageProps` (which leaves these results out of
+  `data`) already described. `streaming = "early"` pages are unchanged: their headers are sent
+  before the loader runs.
+
 ### Security
 - **Updated the `serde_json` crate to 1.0.157** in `Cargo.lock` to address `RUSTSEC-2026-0649`,
   `RUSTSEC-2026-0650` and `RUSTSEC-2026-0659`.
