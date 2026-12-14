@@ -1,8 +1,8 @@
-# RFC 0000: `ctx.notFound()` renders the 404 page
+# RFC 0239: `ctx.notFound()` renders the 404 page
 
 Status: Draft
 Author: Tettu0530
-Pull request: link, once opened
+Pull request: https://github.com/Tettu0530/nowaki/pull/239
 Tracking issue: none (ROADMAP "1.x candidates", from the Next.js migration guide)
 
 ## Summary
@@ -76,7 +76,8 @@ Behavior:
   loader redirect becoming `location.replace` there. The docs say to avoid `"early"` on pages
   that can 404.
 - **Prerender / `static` adapter**: a `staticPaths` entry whose loader returns `notFound()` is not
-  written; the build lists it as skipped (the same as a path that fails today, minus the error).
+  written. `prerender.rs` already skips a 404 or a redirect and prints `skipped (404 Not Found)`,
+  so this needs no change there.
 - Same on `nowaki dev`, `nowaki start` and every adapter: it all happens in
   `server/handler.mjs`.
 
