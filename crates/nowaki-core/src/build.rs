@@ -1161,7 +1161,7 @@ fn output_stem(path: &Path, fallback: &str) -> String {
 }
 
 /// Makes a source-derived name part safe for dist/client: every character outside
-/// `[A-Za-z0-9._-]` becomes `_`, and a leading `.` too. `nowaki start` (start.rs `asset_name`)
+/// `[A-Za-z0-9._-]` becomes `_`, and a leading `.` too. `nowaki start` (start/files.rs `asset_name`)
 /// serves only such names, and the adapters and static output copy dist/client as is, so a
 /// name like `logo@2x` is changed here rather than allowed there.
 pub fn sanitize_name(stem: &str) -> String {

@@ -648,7 +648,7 @@ if (mode === "prod") {
   check("ISR query-flood collapses (distinct ?cb served from one entry)",
     /HIT|STALE/.test(f1 || "") && /HIT|STALE/.test(f2 || ""));
 
-  // Static assets: /_nowaki/* resolves by basename under dist/client only (start.rs serve_static).
+  // Static assets: /_nowaki/* resolves by basename under dist/client only (start/files.rs serve_static).
   const home = await (await fetch(`${base}/`)).text();
   const hashed = home.match(/\/_nowaki\/([A-Za-z0-9_.-]+\.js)/)?.[1];
   check("home page references a /_nowaki/*.js asset", Boolean(hashed));

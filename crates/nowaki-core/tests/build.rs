@@ -258,7 +258,7 @@ fn hoisted_island_keeps_reexported_and_destructured_bindings() {
     assert!(destr.contains("A1"), "alpha was dropped:\n{destr}");
 }
 
-/// `nowaki start` (start.rs `asset_name`) serves only `[A-Za-z0-9._-]` names that don't start
+/// `nowaki start` (start/files.rs `asset_name`) serves only `[A-Za-z0-9._-]` names that don't start
 /// with '.', so every file the build writes to dist/client must have such a name, whatever the
 /// source file is called.
 #[test]

@@ -189,7 +189,7 @@ code locations and CI coverage.
   `ctx.__trace` null check per phase, allocating nothing. `x-nowaki-route` is internal (stripped
   on both `proxy` branches), and an ISR hit never replays a stored `server-timing`.
 - **ISR keys must include learned `Vary` inputs** (`context.mjs` `__vary()` →
-  `x-nowaki-vary`, folded in `isr_key` in `start.rs`) so cached pages cannot
+  `x-nowaki-vary`, folded in `isr_key` in `start/isr.rs`) so cached pages cannot
   bleed across users. The query string is part of the key only when the route reads
   it; unread queries are dropped, so they can't grow the cache.
 - **Only `PUBLIC_*` (and `MODE`) reach client bundles** via env inlining; never
@@ -256,7 +256,7 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
   Vercel only; see below). Outside a
   request, or after its response was built (`ctx.__purgeClosed`, set only on those wrapped
   requests): a `NOWAKI_PURGE <token>` stdout line (`start.rs::run`) or `env.purge`. ISR renders with tags send
-  `x-nowaki-tags` (static arrays cached per module). Rust side: `start.rs` `IsrCache::purge` (one
+  `x-nowaki-tags` (static arrays cached per module). Rust side: `start/isr.rs` `IsrCache::purge` (one
   scan, delete) and `insert` (a purge epoch log keeps an in-flight render from re-storing purged
   content). The store is per process. Dev only records calls (dev-info `revalidations`); static
   output warns. Encoding fixture: `crates/nowaki/tests/fixtures/purge-cases.json` (`start.rs`
@@ -527,7 +527,7 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
   `NOWAKI_CSP=enforce` and `BASE=…/app`), `scripts/ci/e2e-{dev,prod,adapters}.sh` (`/vt`).
 - **`public/`** — rules (path safety, dotfiles, reserved prefixes, content types) in
   `crates/nowaki-core/src/public.rs`; copied to `dist/public` by `build_with_client`.
-  Served by `dev.rs` `serve_public` (straight from `public/`), `start.rs`
+  Served by `dev.rs` `serve_public` (straight from `public/`), `start/files.rs`
   `serve_public` (index built at startup), `server/public-files.mjs` (node / bun /
   deno), and as static files by `vercel-build.mjs`, `edge-build.mjs`
   (`dist/worker/assets`), and `prerender.rs`. A public file wins over a route at
