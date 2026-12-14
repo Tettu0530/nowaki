@@ -24,7 +24,7 @@
     "test": "node --test \"test/*.test.mjs\""
   },
   "dependencies": {
-    "@markdoc/markdoc": "0.5.14"
+    "@markdoc/markdoc": "0.7.0"
   },
   "peerDependencies": {
     "@nowaki-dev/runtime": ">=0.20.0 <2 || >=1.0.0-rc.0 <2",
@@ -32,8 +32,8 @@
   },
   "devDependencies": {
     "@nowaki-dev/runtime": "workspace:*",
-    "preact": "^11.2.0",
-    "preact-render-to-string": "^6.8.3"
+    "preact": "^11.3.0",
+    "preact-render-to-string": "^6.8.4"
   },
   "engines": {
     "node": ">=22"

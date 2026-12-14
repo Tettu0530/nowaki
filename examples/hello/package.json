@@ -5,9 +5,9 @@
   "dependencies": {
     "@nowaki-dev/markdoc": "workspace:*",
     "@nowaki-dev/runtime": "workspace:*",
-    "@tsrx/preact": "^0.4.16",
-    "preact": "^11.2.0",
-    "preact-render-to-string": "^6.8.3",
+    "@tsrx/preact": "^0.4.21",
+    "preact": "^11.3.0",
+    "preact-render-to-string": "^6.8.4",
     "zod": "^4.6.7"
   }
 }
