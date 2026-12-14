@@ -1,8 +1,8 @@
-# RFC 0000: `navigate()` for client navigation from islands
+# RFC 0240: `navigate()` for client navigation from islands
 
 Status: Draft
 Author: Tettu0530
-Pull request: link, once opened
+Pull request: https://github.com/Tettu0530/nowaki/pull/240
 Tracking issue: none (ROADMAP "1.x candidates", from the Next.js migration guide)
 
 ## Summary
