@@ -1,8 +1,8 @@
-# RFC 0000: `titleTemplate` for page titles under a layout
+# RFC 0241: `titleTemplate` for page titles under a layout
 
 Status: Draft
 Author: Tettu0530
-Pull request: link, once opened
+Pull request: https://github.com/Tettu0530/nowaki/pull/241
 Tracking issue: none (ROADMAP "1.x candidates", from the Next.js migration guide)
 
 ## Summary
