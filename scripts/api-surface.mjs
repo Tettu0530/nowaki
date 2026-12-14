@@ -364,13 +364,19 @@ export function genClient(root, previous) {
 // modules, plus the names nowaki-core reads from the AST. `config` in sidecar.mjs is the
 // nowaki.config module, not a route.
 const ROUTE_READERS = [
+  "api-route.mjs",
   "app.mjs",
+  "cache-headers.mjs",
+  "document-meta.mjs",
   "document.mjs",
+  "error-pages.mjs",
   "handler.mjs",
   "isr-urls.mjs",
   "live.mjs",
+  "locale-meta.mjs",
   "render.mjs",
   "sidecar.mjs",
+  "slots.mjs",
   "static-paths.mjs",
   "web.mjs",
 ].map((f) => `packages/nowaki-runtime/server/${f}`);

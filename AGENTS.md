@@ -371,7 +371,7 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
 - **Fonts** — `crates/nowaki/src/fonts.rs` (faces, size-adjusted fallbacks from metrics
   read from head / hhea / OS/2 by hand, `dist/server/fonts.json`; dev: `.nowaki/fonts`), Google downloads in
   `server/fonts-fetch.mjs`, config via `site.rs` / `plugins.rs` (normalized by `server/site-config.mjs`); the links go into
-  every page from `handler.mjs` `withFonts` (`env.fonts`).
+  every page from `document-meta.mjs` `withFonts` (`env.fonts`).
 - **MDX** — `crates/nowaki-core/src/mdx.rs` (markdown-rs mdast → TSX: hoisted ESM, JSX
   pass-through, `headings`, images via `?image`, code via `highlight.rs`); applied in
   `NowakiCore::read_source`, so `.mdx` is an ordinary transformable module (routes, graph, dev,
@@ -403,7 +403,7 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
   worker imports it, `edge-build.mjs`), and dev `sidecar.mjs` (`ensureSession`, plus the
   generated `.nowaki/session-secret`). Tests: `scripts/session-test.mjs`.
 - **SEO** — `packages/nowaki-runtime/server/seo.mjs` (site URL, meta tags, sitemap, robots);
-  `handler.mjs` `withSeo` (layout + route meta) and the generated `/sitemap.xml` / `/robots.txt`;
+  `document-meta.mjs` `withSeo` (layout + route meta) and the generated `/sitemap.xml` / `/robots.txt`;
   page URLs from `server/isr-urls.mjs` `pageUrls`, shaped by `pagePath` per `trailingSlash`
   (`env.trailingSlash`; the static output files from `prerender.rs` `out_file_for` match it).
   The site comes from `crates/nowaki/src/site.rs`
@@ -433,7 +433,7 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
   (URL without groups, `dir` stays physical, collision error; group `_middleware` marked
   `group` and run by containment in `handler.mjs` `runMiddleware`; boundaries keep their
   physical `prefix` for the server and a group-free `urlPrefix`, and reach the client with the
-  routes they cover from `handler.mjs` `groupRoutes`). Rust: `routes.rs` `strip_route_groups` (in
+  routes they cover from `route-lookup.mjs` `groupRoutes`). Rust: `routes.rs` `strip_route_groups` (in
   `url_pattern_from_stem`) and `check_url_conflicts` (called by `build_with_client`). Layout /
   CSS lookups stay on physical dirs. Tests: `scripts/router-test.mjs`, `routes.rs` units.
 - **`basePath`** — build: `NowakiCore::set_base_path` (asset URLs via `asset_base()`, the server
@@ -481,7 +481,7 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
 - **Parallel routes (`routes/…/@name/`)** — JS: `server/router.mjs` `scanRoutes` collects
   `slots: [{ ownerDir, name, routes, default, intercepts }]` (slot files are never in `routes`;
   intercepting `(.)x` files go to `slot.intercepts`; outside a slot, `table.intercepts`, not served),
-  `matchSlot`; `handler.mjs` `resolveSlots` (owners cached per table + file in `slotOwners`, one
+  `matchSlot`; `slots.mjs` `resolveSlots` (owners cached per table + file in `slotOwners`, one
   length check without slots), `wrapLayouts` / `renderSlots` pass `slots` to the owner layout;
   `withRouteCss` / `withScripts` take the rendered slot files. Rust: `routes.rs` `is_slot_rel`,
   `is_intercept_segment`, `slot_route_patterns` (parity with `scripts/route-enumeration-parity.mjs`
@@ -491,7 +491,7 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
 - **Intercepting routes (`@slot/(.)x`)** — the URL a file takes over: `router.mjs`
   `interceptTarget` / Rust `routes.rs` `intercept_target`, both run on
   `crates/nowaki-core/tests/fixtures/intercept-cases.json` (`slot_route_patterns` lists them for
-  the parity test). Server (`handler.mjs`): `interceptAttrs` (a slot with intercepts always renders
+  the parity test). Server (`slots.mjs`): `interceptAttrs` (a slot with intercepts always renders
   its `<nowaki-slot>`, with `data-nowaki-slot` = its id and `data-nowaki-intercepts` = the
   patterns as browser paths, base + locale prefix in front), `renderIntercept` (GET with
   `x-nowaki-intercept: <slot id>` → the fragment: `<template data-nowaki-head>` + the file,
@@ -505,7 +505,7 @@ and `scripts/gallery-e2e.mjs` / `gallery-browser-test.mjs` check the exit criter
 - **Page scripts (`export const scripts`)** — read from the AST in
   `crates/nowaki-core/src/page_scripts.rs`, emitted as client entries by
   `build.rs` `build_route_scripts` (manifest `routeScripts` per module and
-  `scriptPreload`), counted by `budget.rs`. The tags come from `handler.mjs`
+  `scriptPreload`), counted by `budget.rs`. The tags come from `document-meta.mjs`
   `withScripts` via `env.routeScripts` (`app.mjs`, `web.mjs`, dev `sidecar.mjs`);
   `client/router.js` `loadPageScripts` + `nowaki:page-load` on navigation.
 - **View Transitions (opt-in)** — per link: `<Link viewTransition>` (`navigation.js`) renders

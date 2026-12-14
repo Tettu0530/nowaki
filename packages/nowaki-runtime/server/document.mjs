@@ -7,7 +7,7 @@ import { nonceAttr } from "./nonce.mjs";
 // Prefers meta resolved after the loader, falling back to the route's static export.
 // `htmlAttrs` / `bodyAttrs` come back as attribute strings (with a leading space, escaped) for the
 // <html> / <body> tags; meta carries them, and title / lang, already combined with the layouts'
-// (handler.mjs `documentMeta`). The module's own exports are the fallback for a caller that
+// (document-meta.mjs `documentMeta`). The module's own exports are the fallback for a caller that
 // passes no meta.
 export function pageMeta(meta, mod) {
   const str = (v) => (typeof v === "string" ? v : undefined);

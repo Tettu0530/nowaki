@@ -573,7 +573,7 @@ async fn health(State(state): State<Arc<ProdState>>) -> Response {
         .into_response()
 }
 
-/// Sent by the client router for an intercepting route's fragment (handler.mjs `renderIntercept`).
+/// Sent by the client router for an intercepting route's fragment (slots.mjs `renderIntercept`).
 const INTERCEPT_HEADER: &str = "x-nowaki-intercept";
 
 /// Whether the ISR cache may answer (and store) a request: GETs, except the client router asking

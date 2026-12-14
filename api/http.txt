@@ -37,7 +37,7 @@ x-nowaki-cache (response header: HIT | STALE | MISS)  # crates/nowaki/src/start.
 /__nowaki/server-functions  # crates/nowaki/src/dev.rs, packages/nowaki-runtime/server/sidecar.mjs
 x-nowaki-cc  # packages/nowaki-runtime/server/purge-cloudflare.mjs
 x-nowaki-csp-marker  # crates/nowaki/src/csp.rs, crates/nowaki/src/start.rs, packages/nowaki-runtime/server/csp.mjs
-x-nowaki-intercept  # crates/nowaki/src/forward.rs, crates/nowaki/src/start.rs, packages/nowaki-runtime/client/hmr.js, packages/nowaki-runtime/client/router.js, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/purge-cloudflare.mjs
+x-nowaki-intercept  # crates/nowaki/src/forward.rs, crates/nowaki/src/start.rs, packages/nowaki-runtime/client/hmr.js, packages/nowaki-runtime/client/router.js, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/purge-cloudflare.mjs, packages/nowaki-runtime/server/slots.mjs
 x-nowaki-live  # crates/nowaki/src/forward.rs, packages/nowaki-runtime/client/hmr.js, packages/nowaki-runtime/client/live.js, packages/nowaki-runtime/server/live-event.mjs
 x-nowaki-nav  # crates/nowaki/src/forward.rs, packages/nowaki-runtime/client/hmr.js, packages/nowaki-runtime/client/router.js
 x-nowaki-page  # crates/nowaki/src/start.rs, packages/nowaki-runtime/server/prod-sidecar.mjs
@@ -46,11 +46,11 @@ x-nowaki-revalidate  # crates/nowaki/src/start.rs, packages/nowaki-runtime/serve
 x-nowaki-route  # crates/nowaki/src/start.rs, packages/nowaki-runtime/server/prod-sidecar.mjs, packages/nowaki-runtime/server/trace.mjs
 x-nowaki-route-path  # crates/nowaki/src/forward.rs, crates/nowaki/src/front.rs, packages/nowaki-runtime/server/prod-sidecar.mjs, packages/nowaki-runtime/server/sidecar.mjs
 x-nowaki-rpc  # crates/nowaki-core/src/server_fn.rs, crates/nowaki/src/forward.rs, packages/nowaki-runtime/client/islands.js, packages/nowaki-runtime/server/functions.mjs
-x-nowaki-slot  # crates/nowaki/src/start.rs, packages/nowaki-runtime/client/hmr.js, packages/nowaki-runtime/client/router.js, packages/nowaki-runtime/server/handler.mjs
+x-nowaki-slot  # crates/nowaki/src/start.rs, packages/nowaki-runtime/client/hmr.js, packages/nowaki-runtime/client/router.js, packages/nowaki-runtime/server/slots.mjs
 x-nowaki-ssr-version  # crates/nowaki/src/dev.rs, packages/nowaki-runtime/server/sidecar.mjs
 x-nowaki-stored  # packages/nowaki-runtime/server/purge-cloudflare.mjs
 x-nowaki-stub  # packages/nowaki-runtime/server/purge-cloudflare.mjs
 x-nowaki-tags  # crates/nowaki/src/start.rs, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/purge-cloudflare.mjs, packages/nowaki-runtime/server/revalidate.mjs
-x-nowaki-vary  # crates/nowaki/src/start.rs, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/purge-cloudflare.mjs
+x-nowaki-vary  # crates/nowaki/src/start.rs, packages/nowaki-runtime/server/cache-headers.mjs, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/purge-cloudflare.mjs
 x-nowaki-vary-out  # packages/nowaki-runtime/server/purge-cloudflare.mjs
 x-nowaki-vary-query  # crates/nowaki/src/start.rs, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/purge-cloudflare.mjs
