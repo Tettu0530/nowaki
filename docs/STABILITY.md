@@ -198,7 +198,7 @@ Every release has a `vX.Y.Z` tag and a CHANGELOG entry.
   browser tests on Windows too; not the ones that drive Chrome over a CDP pipe (router,
   intercepting routes, the gallery), which Chrome on Windows doesn't read.
 - **Rust** (only for building from source or `cargo install nowaki`; npm users do not need
-  Rust): the MSRV is 1.97, set in `Cargo.toml` (`rust-version`) and checked in CI. It may rise
+  Rust): the MSRV is 1.98, set in `Cargo.toml` (`rust-version`) and checked in CI. It may rise
   in a minor (the oxc upgrade usually drives it), never in a patch, and every rise is noted in
   the CHANGELOG.
 - **Preact**: `^10.25.0 || ^11.1.0`, as declared in the runtime's `peerDependencies`. Dropping

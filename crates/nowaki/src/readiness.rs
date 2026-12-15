@@ -855,7 +855,7 @@ mod tests {
     fn facts() -> Facts {
         Facts {
             node: Some("22.11.0".into()),
-            rustc: Some("1.97.0".into()),
+            rustc: Some("1.98.0".into()),
             current: Version::parse("0.19.0"),
             ..Default::default()
         }
