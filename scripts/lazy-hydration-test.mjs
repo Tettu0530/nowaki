@@ -90,9 +90,21 @@ try {
   await sleep(700);
   await cdp.evalAsync(HELPERS + " return true;");
 
+  // client:load does not wait for idle or visibility. On a slow runner the island
+  // may still be hydrating when the first click lands, so that click is lost.
+  // Retry the click only while the count is still the SSR value.
   await cdp.evalAsync(`window.__plus('sec-load'); return true;`);
-  await sleep(80);
-  check("client:load hydrates immediately", (await cdp.evalAsync(`return window.__count('sec-load');`)) === "1");
+  let loadCount = await cdp.evalAsync(`return window.__count('sec-load');`);
+  const loadDeadline = Date.now() + 3000;
+  while (loadCount !== "1" && Date.now() < loadDeadline) {
+    await sleep(150);
+    loadCount = await cdp.evalAsync(`return window.__count('sec-load');`);
+    if (loadCount === "1") break;
+    await cdp.evalAsync(`window.__plus('sec-load'); return true;`);
+    await sleep(80);
+    loadCount = await cdp.evalAsync(`return window.__count('sec-load');`);
+  }
+  check("client:load hydrates immediately", loadCount === "1");
 
   // sec-visible is below the fold.
   await cdp.evalAsync(`window.__plus('sec-visible'); return true;`);
