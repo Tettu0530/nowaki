@@ -45,6 +45,7 @@ export const meta: MetaFn<Data> = ({ data, params }) => ({
 | Field | Renders |
 | --- | --- |
 | `title` | `<title>` |
+| `titleTemplate` | in a layout, frames the titles below it (see below) |
 | `description` | `<meta name="description">`; Open Graph and Twitter fall back to it |
 | `canonical` | `<link rel="canonical">`: a URL or path, or `true` for this page |
 | `robots` | `<meta name="robots">`: a string, or `{ index, follow }` |
@@ -73,6 +74,34 @@ Layouts combine root to leaf, then the page:
 // routes/_layout.tsx
 export const meta = { openGraph: { siteName: "Example" }, twitter: { site: "@example" } };
 ```
+
+### Title templates
+
+A layout's `titleTemplate` (an export, or a field of its `meta`) frames the `<title>` of the
+pages below it: `%s` is replaced with their title.
+
+```tsx
+// routes/_layout.tsx
+export const title = "Acme"; // pages that set no title
+export const titleTemplate = "%s — Acme";
+
+// routes/blog/[slug].tsx: <title>Hello — Acme</title>
+export const meta = ({ data }) => ({ title: data.post.title });
+
+// routes/landing.tsx: <title>Acme — the fast one</title>, as written
+export const meta = { title: "Acme — the fast one", titleTemplate: false };
+```
+
+- The nearest layout's template wins (leaf → root); `false` on a deeper layout turns it off
+  for the pages below that layout.
+- It frames a title set below the layout, by the page or a deeper layout. The layout's own
+  `title` (and one from a layout above it) is used as written, so the home page above stays
+  "Acme", not "Acme — Acme".
+- On a page, only `titleTemplate: false` has an effect: it opts the page out. A string there is
+  ignored (a warning in `nowaki dev`).
+- `%s` is replaced once; a template without it replaces the title (a warning in dev).
+- Only `<title>` is framed. `og:title` and `twitter:title` default to the unframed title;
+  `openGraph.title` still sets them.
 
 ### Raw `head`
 

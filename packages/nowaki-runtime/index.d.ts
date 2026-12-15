@@ -244,6 +244,13 @@ export type DocumentAttrs = Record<string, string | number | boolean | null | un
 export interface Meta {
   /** `<title>`. */
   title?: string;
+  /**
+   * In a layout's meta: frames the `<title>` of the pages below the layout, `%s` replaced with
+   * their title (`"%s — Acme"`). The nearest layout's wins; `false` turns off one set further up.
+   * A title from this layout or one above it is used as written, and Open Graph / Twitter titles
+   * stay unframed. In a page's meta only `false` has an effect (it opts the page out).
+   */
+  titleTemplate?: string | false;
   /** Raw HTML put in `<head>` as written (no escaping: never build it from user input). */
   head?: string;
   /** `<html lang>`. */
@@ -623,6 +630,8 @@ export interface PageModule<D = any> {
   meta?: Meta | MetaFn<D>;
   /** `<title>`. `meta.title` wins over it. */
   title?: string;
+  /** `false` opts the page out of its layouts' `titleTemplate`. `meta.titleTemplate` wins over it. */
+  titleTemplate?: false;
   /** Raw HTML put in `<head>` as written (no escaping: never build it from user input). */
   head?: string;
   /** `<html lang>`. With i18n it defaults to the request's locale. */
@@ -650,6 +659,8 @@ export interface PageModule<D = any> {
  * - `title` and `lang`: the page's, else the nearest layout's (leaf → root) that sets one. Within
  *   a module `meta.title` / `meta.lang` win over the `title` / `lang` exports. A `lang` from any
  *   of them wins over the i18n locale, which wins over `htmlAttrs.lang`; the default is "en".
+ * - `titleTemplate`: the nearest layout's (leaf → root) frames a title set below it, by the page
+ *   or a deeper layout; `false` on a deeper layout or the page turns it off.
  * - `head`: each layout's (root first), then the page's. Within a module `meta.head` wins over
  *   the `head` export.
  * - `htmlAttrs` / `bodyAttrs`: merged root → page, each module's export, then its `meta`'s (see
@@ -671,6 +682,12 @@ export interface LayoutModule<D = any> {
   meta?: Meta | MetaFn<D>;
   /** The `<title>` of pages under the layout that set none. `meta.title` wins over it. */
   title?: string;
+  /**
+   * Frames the `<title>` of the pages below the layout: `%s` is replaced with their title
+   * (`"%s — Acme"`). The nearest layout's wins; `false` turns off one set further up. This
+   * layout's own `title` is used as written. `meta.titleTemplate` wins over it.
+   */
+  titleTemplate?: string | false;
   /**
    * Raw HTML added to the `<head>` of every page under the layout (root layout first, before the
    * page's own `head`). `meta.head` wins over it. No escaping: never build it from user input.

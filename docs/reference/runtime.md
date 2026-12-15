@@ -455,6 +455,7 @@ Interface. `import type { Meta } from "@nowaki-dev/runtime";`
 ```ts
 export interface Meta {
     title?: string;
+    titleTemplate?: string | false;
     head?: string;
     lang?: string;
     htmlAttrs?: DocumentAttrs;
@@ -492,6 +493,10 @@ Page metadata (`<title>` / `<head>` / `<html lang>` / `<html>` and `<body>` attr
 Members:
 
 - `title`: `<title>`.
+- `titleTemplate`: In a layout's meta: frames the `<title>` of the pages below the layout, `%s` replaced with
+  their title (`"%s — Acme"`). The nearest layout's wins; `false` turns off one set further up.
+  A title from this layout or one above it is used as written, and Open Graph / Twitter titles
+  stay unframed. In a page's meta only `false` has an effect (it opts the page out).
 - `head`: Raw HTML put in `<head>` as written (no escaping: never build it from user input).
 - `lang`: `<html lang>`.
 - `htmlAttrs`: Attributes for `<html>` (see [`DocumentAttrs`](#documentattrs)).
@@ -1049,6 +1054,7 @@ export interface PageModule<D = any> {
     action?: Action;
     meta?: Meta | MetaFn<D>;
     title?: string;
+    titleTemplate?: false;
     head?: string;
     lang?: string;
     htmlAttrs?: DocumentAttrs;
@@ -1076,6 +1082,7 @@ Members:
 - `action`: Runs on every method but GET, HEAD and OPTIONS.
 - `meta`: The page's metadata: an object, or a function of the loader data (see [`MetaFn`](#metafn)).
 - `title`: `<title>`. `meta.title` wins over it.
+- `titleTemplate`: `false` opts the page out of its layouts' `titleTemplate`. `meta.titleTemplate` wins over it.
 - `head`: Raw HTML put in `<head>` as written (no escaping: never build it from user input).
 - `lang`: `<html lang>`. With i18n it defaults to the request's locale.
 - `htmlAttrs`: See [`DocumentAttrs`](#documentattrs).
@@ -1113,6 +1120,7 @@ export interface LayoutModule<D = any> {
     loader?: Loader<D>;
     meta?: Meta | MetaFn<D>;
     title?: string;
+    titleTemplate?: string | false;
     head?: string;
     lang?: string;
     htmlAttrs?: DocumentAttrs;
@@ -1127,6 +1135,8 @@ start, the adapters, prerender), combined root layout → nested layouts → pag
 - `title` and `lang`: the page's, else the nearest layout's (leaf → root) that sets one. Within
   a module `meta.title` / `meta.lang` win over the `title` / `lang` exports. A `lang` from any
   of them wins over the i18n locale, which wins over `htmlAttrs.lang`; the default is "en".
+- `titleTemplate`: the nearest layout's (leaf → root) frames a title set below it, by the page
+  or a deeper layout; `false` on a deeper layout or the page turns it off.
 - `head`: each layout's (root first), then the page's. Within a module `meta.head` wins over
   the `head` export.
 - `htmlAttrs` / `bodyAttrs`: merged root → page, each module's export, then its `meta`'s (see
@@ -1144,6 +1154,9 @@ Members:
 - `meta`: Defaults for every page under the layout: the page's (and nearer layouts') values win, and
   `openGraph` and `twitter` merge one level deep. A function gets the layout's loader data.
 - `title`: The `<title>` of pages under the layout that set none. `meta.title` wins over it.
+- `titleTemplate`: Frames the `<title>` of the pages below the layout: `%s` is replaced with their title
+  (`"%s — Acme"`). The nearest layout's wins; `false` turns off one set further up. This
+  layout's own `title` is used as written. `meta.titleTemplate` wins over it.
 - `head`: Raw HTML added to the `<head>` of every page under the layout (root layout first, before the
   page's own `head`). `meta.head` wins over it. No escaping: never build it from user input.
 - `lang`: `<html lang>` of pages under the layout that set none. `meta.lang` wins over it.

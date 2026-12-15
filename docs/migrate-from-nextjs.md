@@ -561,8 +561,9 @@ export const meta = ({ data }) => ({
 A layout's `meta` (object or function) and its `title` / `lang` / `head` apply to every page
 under it; page values win, and `openGraph` / `twitter` merge one level deep. `canonical: true` links the page's own URL on `site`, `robots`
 and `jsonLd` are supported, and with `site` set, `sitemap.xml` and `robots.txt` are generated
-(`export const sitemap = false` leaves a page out). There is no `title.template`: set the full
-title per page, or build it in a helper.
+(`export const sitemap = false` leaves a page out). `title: { template: "%s — Acme", default:
+"Acme" }` in a layout becomes `titleTemplate = "%s — Acme"` and `title = "Acme"`; `title.absolute`
+becomes `titleTemplate: false` next to the page's title.
 
 ## 11. Links, images, fonts, scripts
 
@@ -744,7 +745,7 @@ are in [docs/deploy/](./deploy/).
 - **Middleware rewrites and conditional rules.** Rewrites are static config rules and internal
   only (no proxying to another origin); `has` / `missing` conditions don't exist.
 - **Inline `"use server"` functions.** Server functions live in `"use server"` modules.
-- **`template.tsx`, `title.template`, `draftMode()`, `after()`.**
+- **`template.tsx`, `draftMode()`, `after()`.**
 - **`.env.development` / `.env.production`.** Only `.env` and `.env.local` are read.
 
 ## Remix

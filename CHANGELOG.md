@@ -12,6 +12,12 @@ milestone's worth of work; the codename is noted per entry.
 
 ## [Unreleased]
 
+### Added
+- **`titleTemplate`** ([RFC 0241](./rfcs/0241-title-template.md)): a layout export or `meta`
+  field such as `"%s — Acme"` that frames the `<title>` of the pages below the layout. The nearest
+  layout's wins, `false` turns it off (on a deeper layout or a page), the layout's own title is
+  used as written, and Open Graph / Twitter titles stay unframed.
+
 ### Fixed
 - **A page loader that returns `ctx.redirect()`, `ctx.json()` / `html()` / `text()` or a
   `Response` answers with it.** The page used to render with the result object as its `data`
