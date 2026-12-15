@@ -10,16 +10,16 @@ importers:
     dependencies:
       '@nowaki-dev/runtime':
         specifier: 0.20.0
-        version: 0.20.0(preact-render-to-string@6.8.3)(preact@11.2.0)
+        version: 0.20.0(preact-render-to-string@6.8.4)(preact@11.3.0)
       marked:
-        specifier: 18.4.0
-        version: 18.4.0
+        specifier: 18.4.1
+        version: 18.4.1
       preact:
-        specifier: 11.2.0
-        version: 11.2.0(preact-render-to-string@6.8.3)
+        specifier: 11.3.0
+        version: 11.3.0(preact-render-to-string@6.8.4)
       preact-render-to-string:
-        specifier: 6.8.3
-        version: 6.8.3(preact@11.2.0)
+        specifier: 6.8.4
+        version: 6.8.4(preact@11.3.0)
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -69,8 +69,8 @@ packages:
       preact: ^10.25.0 || ^11.1.0
       preact-render-to-string: ^6.8.2
 
-  marked@18.4.0:
-    resolution: {integrity: sha512-evbvoaiBPFO2lk2kSkIbrwjPMuX/HjKyefPdZbtwccsJWY91xlLF/SzB5hRsAOwStztmKC09i+IGsUcTYMt//A==}
+  marked@18.4.1:
+    resolution: {integrity: sha512-t0LCLuEv9HH38OZDnLhwUQZ/bwCeg0tK8eY3ssZHKEtiYW0nS5CKWqwETSt/pP6OC46Zwa26S1m5bwbjKTJgPA==}
     engines: {node: '>= 20'}
     hasBin: true
 
@@ -79,13 +79,13 @@ packages:
     engines: {node: '>=22'}
     hasBin: true
 
-  preact-render-to-string@6.8.3:
-    resolution: {integrity: sha512-yg04edGH7f5yfBUV4uyL2brzPB3e26AimLO5WNfUtwoCv8LBJ7Z+dElG8P5v+o8UqMUM6kZhnn4I/HEXNyP0ZQ==}
+  preact-render-to-string@6.8.4:
+    resolution: {integrity: sha512-OsrJuD6MuGhgmrwdqjPU4iJaCLcgLLz9XUBVZmrjzqTgdLZ1dzlCOue+i2L4Tv9gSSw9rhTff5Zgu5lTfP4iZA==}
     peerDependencies:
       preact: '>=10 || >= 11.0.0-0'
 
-  preact@11.2.0:
-    resolution: {integrity: sha512-/HfHI/7N84e6GrWBJ3J280z3mLaRJiDcSvj/A+y/4AbLnND/1UlGHe1sR6oYuTGwId0nP7dqDU9OnLxMPZ7xBg==}
+  preact@11.3.0:
+    resolution: {integrity: sha512-wVrk8JgYg6prRFvdGssPI+ZDFNKc5sAlihtovQ/9ZiLYgqctQMGCzlXuPUeYuAO7WwjTPLhvsrD+xMrHZqdKfg==}
     peerDependencies:
       preact-render-to-string: '>=6.7.0'
     peerDependenciesMeta:
@@ -112,12 +112,12 @@ snapshots:
   '@nowaki-dev/cli-win32-x64@0.20.0':
     optional: true
 
-  '@nowaki-dev/runtime@0.20.0(preact-render-to-string@6.8.3)(preact@11.2.0)':
+  '@nowaki-dev/runtime@0.20.0(preact-render-to-string@6.8.4)(preact@11.3.0)':
     dependencies:
-      preact: 11.2.0(preact-render-to-string@6.8.3)
-      preact-render-to-string: 6.8.3(preact@11.2.0)
+      preact: 11.3.0(preact-render-to-string@6.8.4)
+      preact-render-to-string: 6.8.4(preact@11.3.0)
 
-  marked@18.4.0: {}
+  marked@18.4.1: {}
 
   nowaki@0.20.0:
     optionalDependencies:
@@ -127,12 +127,12 @@ snapshots:
       '@nowaki-dev/cli-linux-x64-gnu': 0.20.0
       '@nowaki-dev/cli-win32-x64': 0.20.0
 
-  preact-render-to-string@6.8.3(preact@11.2.0):
+  preact-render-to-string@6.8.4(preact@11.3.0):
     dependencies:
-      preact: 11.2.0(preact-render-to-string@6.8.3)
+      preact: 11.3.0(preact-render-to-string@6.8.4)
 
-  preact@11.2.0(preact-render-to-string@6.8.3):
+  preact@11.3.0(preact-render-to-string@6.8.4):
     optionalDependencies:
-      preact-render-to-string: 6.8.3(preact@11.2.0)
+      preact-render-to-string: 6.8.4(preact@11.3.0)
 
   zod@4.6.7: {}
