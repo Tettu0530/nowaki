@@ -148,6 +148,8 @@ if (typeof document !== "undefined") {
   if (routerSrc && ours(routerSrc)) {
     let loading = null;
     const load = () => (loading ??= import(routerSrc).catch(() => {}));
+    // navigate() (the navigation module) loads the router through this.
+    window.__nowakiLoadRouter = load;
     // A reload of an entry the router made (or keyed): back / forward to the router's other
     // entries only change the URL, so the router has to be there to load them.
     if (history.state?.nowaki) load();

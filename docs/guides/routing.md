@@ -190,6 +190,8 @@ load no router; their links are plain page loads.
 - Links to files (`/feed.xml`), other origins, and responses that aren't HTML go to the
   browser.
 - After each navigation, `nowaki:page-load` is dispatched on `document`.
+- From island code, `navigate(path)` from `@nowaki-dev/runtime/navigation` runs the same
+  navigation a link click does (see [Islands](./islands.md#navigating-from-an-island)).
 
 ## Typed links
 

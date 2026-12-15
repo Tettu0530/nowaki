@@ -95,6 +95,40 @@ On a page with islands, the client router handles same-origin links (see
 hydrates the new page's islands. Islands do not keep their state across a navigation, except
 in a parallel-route slot that an intercepting route fills: there the rest of the page stays.
 
+### Navigating from an island
+
+`navigate()` runs the client navigation a link click runs, from code: after a form is handled,
+from a search box, on a keyboard shortcut.
+
+```tsx
+// islands/Search.tsx
+import { href, navigate } from "@nowaki-dev/runtime/navigation";
+
+export default function Search() {
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        const q = new FormData(e.currentTarget).get("q");
+        navigate(`${href("/search")}?q=${encodeURIComponent(String(q))}`, { replace: true });
+      }}
+    >
+      <input name="q" />
+    </form>
+  );
+}
+```
+
+- A root-relative path goes through `href()` (current locale, basePath); `locale` and
+  `basePath` options pass through to it. A query string and `#hash` are kept.
+- `{ replace: true }` replaces the current history entry; `{ viewTransition: true }` runs it as
+  a View Transition, like `<Link viewTransition>`.
+- It loads the router first if the page hasn't yet. Another origin, a path outside basePath, a
+  file (`/feed.xml`) or a page without the router get a full load.
+- Only `http:` / `https:` URLs: `navigate("javascript:…")` throws a `TypeError`. When the path
+  comes from user input, also check that it is one of your own paths.
+- It resolves once the new page is on screen, and throws if called during a server render.
+
 ## Page scripts
 
 For browser code that isn't a component (a carousel library, analytics, a scroll effect), a page

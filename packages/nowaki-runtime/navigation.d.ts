@@ -119,6 +119,42 @@ export interface HrefOptions {
 export function href(path: StaticRoutePath | Href, options?: HrefOptions): Href;
 export function href(path: string, options?: HrefOptions): string;
 
+/** Options of {@link navigate}. */
+export interface NavigateOptions {
+  /** Replaces the current history entry instead of adding one (like `location.replace`). */
+  replace?: boolean;
+  /**
+   * `true` runs the navigation as a View Transition, as `<Link viewTransition>` does; `false`
+   * never does. Omitted, the pages' `export const viewTransition` decides, as for a plain link.
+   */
+  viewTransition?: boolean;
+  /** For a root-relative path, passed to {@link href}: another locale, or `false` for none. */
+  locale?: string | false;
+  /** For a root-relative path, passed to {@link href}: `false` leaves basePath out. */
+  basePath?: boolean;
+}
+
+/**
+ * A client navigation to `path`, as a click on a `<Link href={path}>` runs it: the client router
+ * fetches the page and swaps it in, with history, scroll, loading and error boundaries,
+ * intercepting routes and View Transitions as for a link. Call it from island code (an event
+ * handler, an effect). A root-relative path goes through {@link href} (current locale,
+ * basePath); a query string and hash are kept; a relative or absolute URL is used as is.
+ * Resolves once the new page is on screen.
+ *
+ * The router loads first if the page hasn't loaded it yet. A URL it can't load as a page (another
+ * origin, outside basePath, a file such as `/feed.xml`), or a page without the router, gets a full
+ * load (`location.assign`, or `location.replace` with `replace`). Only `http:` / `https:` URLs:
+ * anything else (`javascript:`, `data:`) throws a `TypeError`. When `path` comes from user input,
+ * also check it is one of your own paths. Throws when called on the server.
+ *   navigate(route("/blog/[slug]", { slug }))
+ *   navigate(`${href("/search")}?q=${encodeURIComponent(q)}`, { replace: true })
+ */
+export function navigate(
+  path: StaticRoutePath | Href | string,
+  options?: NavigateOptions,
+): Promise<void>;
+
 /**
  * The current locale with `i18n` in nowaki.config (`ctx.locale` of the request being rendered,
  * usable in components, layouts and islands). In the browser it is the page's locale. Undefined

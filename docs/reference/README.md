@@ -18,7 +18,7 @@ What is covered by semver, and what is not: [STABILITY.md](../STABILITY.md). The
 | `@nowaki-dev/runtime/image` | [runtime-image.md](runtime-image.md) | `ImageSource`, `ImageProps`, `Image` |
 | `@nowaki-dev/runtime/jsx-dev-runtime` | [runtime-jsx-dev-runtime.md](runtime-jsx-dev-runtime.md) | `ServerFormAction`, `FormAttributes`, `Fragment`, `jsx`, `jsxDEV`, `jsxs` |
 | `@nowaki-dev/runtime/jsx-runtime` | [runtime-jsx-runtime.md](runtime-jsx-runtime.md) | `ServerFormAction`, `FormAttributes`, `Fragment`, `jsx`, `jsxDEV`, `jsxs` |
-| `@nowaki-dev/runtime/navigation` | [runtime-navigation.md](runtime-navigation.md) | `NowakiRoutes`, `RoutePath`, `Href`, `route`, `LinkProps`, `Link`, `HrefOptions`, `href`, `getLocale`, `localePath`, `setLocale`, `routePath`, `transitionName` |
+| `@nowaki-dev/runtime/navigation` | [runtime-navigation.md](runtime-navigation.md) | `NowakiRoutes`, `RoutePath`, `Href`, `route`, `LinkProps`, `Link`, `HrefOptions`, `href`, `NavigateOptions`, `navigate`, `getLocale`, `localePath`, `setLocale`, `routePath`, `transitionName` |
 | `@nowaki-dev/runtime/session` | [runtime-session.md](runtime-session.md) | `StoredSession`, `SessionStore`, `SessionOptions`, `SessionConfig`, `defineSession` |
 | `@nowaki-dev/markdoc` | [markdoc.md](markdoc.md) | `Schema`, `MarkdocOptions`, `markdoc`, `compileMarkdoc`, `Tag`, `nodes`, `tags`, `functions`, `NowakiPlugin` |
 | `@nowaki-dev/markdoc/render` | [markdoc-render.md](markdoc-render.md) | `MarkdocNode`, `renderMarkdoc` |

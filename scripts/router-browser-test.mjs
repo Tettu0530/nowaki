@@ -527,6 +527,35 @@ try {
   await cdp.evalAsync(`document.getElementById('prefetch-below').scrollIntoView(); return true;`);
   check("scrolling a prefetch link into view fetches it", await cdp.waitFor(fetchOf["/gallery"]));
 
+  // navigate() from an island (examples/hello islands/NavButtons.tsx): the router loads on the
+  // call, the navigation is a client one, `replace` keeps the history length, and a javascript:
+  // URL throws instead of running.
+  await cdp.load(BASE + "/navigate");
+  await cdp.waitFor(`document.querySelector('#nav-push') && window.__nowakiLoadRouter`);
+  await sleep(300); // hydration
+  const navStart = await cdp.evalAsync(`window.__marker = 1; return { len: history.length, router: !!window.__nowakiRouter };`);
+  await cdp.evalAsync(`document.getElementById('nav-push').click(); return true;`);
+  await cdp.waitFor(`location.pathname.endsWith("/about") && document.querySelector('h1')`);
+  const pushed = await cdp.evalAsync(`return { path: location.pathname, marker: window.__marker ?? null, len: history.length, h1: document.querySelector('h1')?.textContent ?? '' };`);
+  check(`navigate() loads the router and runs a client navigation (${JSON.stringify({ navStart, pushed })})`,
+    navStart.router === false && pushed.path === "/about" && pushed.marker === 1 && pushed.len === navStart.len + 1 && /About/.test(pushed.h1));
+  await cdp.evalAsync(`history.back(); return true;`);
+  await cdp.waitFor(`document.querySelector('#nav-replace')`);
+  await sleep(300);
+  const before = await cdp.evalAsync(`return history.length;`);
+  await cdp.evalAsync(`document.getElementById('nav-replace').click(); return true;`);
+  await cdp.waitFor(`!document.querySelector('#nav-replace') && document.querySelector('h1')`);
+  const replaced = await cdp.evalAsync(`return { path: location.pathname, marker: window.__marker ?? null, len: history.length };`);
+  check(`navigate(…, { replace: true }) replaces the entry (${JSON.stringify({ before, replaced })})`,
+    replaced.path === "/about" && replaced.marker === 1 && replaced.len === before);
+  await cdp.load(BASE + "/navigate");
+  await cdp.waitFor(`document.querySelector('#nav-js')`);
+  await sleep(300);
+  await cdp.evalAsync(`document.getElementById('nav-js').click(); return true;`);
+  await sleep(300);
+  const js = await cdp.evalAsync(`return { path: location.pathname, error: document.getElementById('nav-error')?.textContent ?? '' };`);
+  check(`navigate("javascript:…") throws a TypeError and stays put (${JSON.stringify(js)})`, js.path === "/navigate" && js.error === "TypeError");
+
   // Under a basePath, a same-origin link outside it belongs to another app: a full load.
   if (P) {
     await cdp.load(BASE + "/");

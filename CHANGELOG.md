@@ -12,6 +12,12 @@ milestone's worth of work; the codename is noted per entry.
 
 ## [Unreleased]
 
+### Added
+- **`navigate()`** in `@nowaki-dev/runtime/navigation` ([RFC 0240](./rfcs/0240-navigate.md)):
+  the client navigation a link click runs, from island code, with `replace`, `viewTransition`,
+  `locale` and `basePath` options. It loads the router if needed, falls back to a full load
+  where the router can't go, and throws on non-http(s) URLs.
+
 ### Fixed
 - **A page loader that returns `ctx.redirect()`, `ctx.json()` / `html()` / `text()` or a
   `Response` answers with it.** The page used to render with the result object as its `data`
