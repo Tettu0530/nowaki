@@ -235,22 +235,19 @@ export default function Post({ data }: PageProps<typeof loader>) { /* ... */ }
 | `cookies().set(...)` | `ctx.setCookie(name, value, opts)` |
 | `redirect("/x")` from `next/navigation` | `return ctx.redirect("/x")` (302; pass a status for others) |
 | `permanentRedirect("/x")` | `return ctx.redirect("/x", 308)` |
-| `notFound()` | `ctx.status(404)` in the loader, and render the not-found UI in the page |
+| `notFound()` | `return ctx.notFound()` (renders `_404.tsx` with status 404) |
 | `export const dynamic = "force-dynamic"` | the default: pages render per request |
 | `export const dynamic = "force-static"` | `export const revalidate`, or prerender with `staticPaths` |
 
 A post that doesn't exist: in Next.js `notFound()` renders `not-found.tsx` with status 404.
-The compare twin renders "Not found" with status 200; set the status in the loader so it
-matches:
+`ctx.notFound()` does the same with `routes/_404.tsx` (one per app; a nested `not-found.tsx`
+has no counterpart):
 
 ```tsx
 // routes/posts/[slug].tsx
 export const loader = (ctx: LoaderContext) => {
   const post = posts.find((p) => p.slug === ctx.params.slug);
-  if (!post) {
-    ctx.status(404);
-    return { post: null, html: "" };
-  }
+  if (!post) return ctx.notFound();
   return { post, html: marked.parse(post.body, { async: false }) as string };
 };
 ```
@@ -735,8 +732,6 @@ are in [docs/deploy/](./deploy/).
   custom loader.
 - **A data cache.** There is no `fetch` cache, `unstable_cache` or `"use cache"`: caching is
   per page (`revalidate`) and tags are set per page (`tags`), not per request.
-- **`notFound()` from a loader.** A loader sets `ctx.status(404)` and the page renders the
-  not-found UI; it can't hand off to `_404.tsx`.
 - **Programmatic client navigation.** There is no public `router.push()`; an island uses
   `location.assign()` (a full load), or renders a link.
 - **Per-route runtime.** `export const runtime = "edge"` has no counterpart: the adapter is

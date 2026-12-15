@@ -164,6 +164,13 @@ export function makeContext(info) {
       ctx._redirect = res; // keep it so the throw path can pick it up
       return res;
     },
+    // The 404 page (handler.mjs renders it; API / file routes answer plain text). Kept on ctx
+    // like a redirect, so `throw ctx.notFound()` works too.
+    notFound() {
+      const res = { __nowakiResult: true, __notFound: true, status: 404, headers: {}, body: "" };
+      ctx._notFound = res;
+      return res;
+    },
     json(data, init = {}) {
       return result(init.status ?? 200, "application/json; charset=utf-8", JSON.stringify(data), init.headers);
     },

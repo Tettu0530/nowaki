@@ -321,6 +321,9 @@ curl -s -D - -o /dev/null http://127.0.0.1:3300/og/intro.png | grep -qi '^conten
 curl -sf http://127.0.0.1:3300/og/intro.png | head -c 4 | od -An -c | grep -q 'P   N   G'
 test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3300/og/nope.png)" = 404
 test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3300/og/intro.jpg)" = 404
+# ctx.notFound() from a page loader: the app's _404 page with status 404
+test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3300/docs/no-such-doc)" = 404
+curl -s http://127.0.0.1:3300/docs/no-such-doc | grep -q 'Page not found: <code>/docs/no-such-doc</code>'
 # htmlAttrs / bodyAttrs in the Rust-assembled document
 curl -sf http://127.0.0.1:3300/styled | grep -q '<html lang="ja" data-sheet-rev="3" data-theme="paper" data-nowaki-attrs="data-sheet-rev data-theme">'
 curl -sf http://127.0.0.1:3300/styled | grep -q '<body class="site styled-page" data-site="hello" data-quote="&quot;&lt;x&gt;&quot;" data-nowaki-attrs="class data-site data-quote">'

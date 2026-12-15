@@ -23,12 +23,12 @@ import type { LoaderContext, PageProps } from "@nowaki-dev/runtime";
 
 export async function loader(ctx: LoaderContext) {
   const post = await db.post(String(ctx.params.slug)); // your data layer
-  if (!post) ctx.status(404);
+  if (!post) return ctx.notFound(); // _404.tsx with status 404
   return { post };
 }
 
 export default function Post({ data }: PageProps<typeof loader>) {
-  return data.post ? <h1>{data.post.title}</h1> : <h1>Not found</h1>;
+  return <h1>{data.post.title}</h1>;
 }
 ```
 
@@ -37,6 +37,11 @@ export default function Post({ data }: PageProps<typeof loader>) {
 - Return `ctx.redirect("/login")` (or any `ctx.json` / `html` / `text` result, or a
   `Response`) to answer with that instead of the page. `PageProps<typeof loader>` leaves those
   results out of `data`: the page only ever gets the data.
+- Return (or throw) `ctx.notFound()` to answer with the app's `_404.tsx` and status 404, as for
+  a URL no route matches. It works the same from an action or a middleware; in an API or file
+  route it answers a plain-text 404. With `streaming = "early"` the status is already sent, so
+  the 404 page renders in place of the page with status 200: don't stream early on pages that
+  can 404.
 - `ctx.status(code)`, `ctx.setHeader(name, value)` and `ctx.setCookie(name, value, opts)` set
   the page response's status, headers and cookies.
 - A layout can have a loader too; its data goes to the layout's `data` prop (see

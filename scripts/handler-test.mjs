@@ -504,6 +504,69 @@ const text = async (res) => res.body ?? (await new Response(res.stream).text());
   check("loader result: plain data still renders the page", data.status === 200 && data.body.includes("<p>Data</p>") && rendered.includes("data"));
 }
 
+// ctx.notFound(): the 404 page with status 404 from a page loader (returned or thrown), an action
+// and a middleware; plain text from an API route; in place of the page after an early shell.
+{
+  const rendered = [];
+  const page = (name, extra) => ({
+    meta: () => (rendered.push(`meta ${name}`), {}),
+    default: () => (rendered.push(name), h("p", null, name)),
+    ...extra,
+  });
+  const deep = (ctx) => {
+    throw ctx.notFound();
+  };
+  const nm = {
+    "routes/_404.tsx": { title: "Missing", default: ({ url }) => h("h1", null, `missing ${url.pathname}`) },
+    "routes/ret.tsx": page("ret", { loader: (ctx) => (ctx.setHeader("x-kept", "1"), ctx.notFound()) }),
+    "routes/thrown.tsx": page("thrown", { loader: (ctx) => (deep(ctx), { never: true }) }),
+    "routes/act.tsx": page("act", { action: (ctx) => ctx.notFound() }),
+    "routes/guarded/x.tsx": page("guarded"),
+    "routes/guarded/_middleware.ts": { default: (ctx) => ctx.notFound() },
+    "routes/api/item.ts": { GET: (ctx) => ctx.notFound() },
+    "routes/api/thrown.ts": { GET: (ctx) => deep(ctx) },
+    "routes/early.tsx": page("early", { streaming: "early", loader: (ctx) => ctx.notFound() }),
+    "routes/ok.tsx": page("ok", { loader: () => ({}) }),
+  };
+  const lit = (...parts) => parts.map((lit) => ({ lit }));
+  const nt = {
+    routes: [
+      { file: "routes/ret.tsx", segments: lit("ret"), dir: "", isApi: false },
+      { file: "routes/thrown.tsx", segments: lit("thrown"), dir: "", isApi: false },
+      { file: "routes/act.tsx", segments: lit("act"), dir: "", isApi: false },
+      { file: "routes/guarded/x.tsx", segments: lit("guarded", "x"), dir: "/guarded", isApi: false },
+      { file: "routes/api/item.ts", segments: lit("api", "item"), dir: "/api", isApi: true },
+      { file: "routes/api/thrown.ts", segments: lit("api", "thrown"), dir: "/api", isApi: true },
+      { file: "routes/early.tsx", segments: lit("early"), dir: "", isApi: false },
+      { file: "routes/ok.tsx", segments: lit("ok"), dir: "", isApi: false },
+    ],
+    layouts: [],
+    middleware: [{ prefix: "/guarded", file: "routes/guarded/_middleware.ts" }],
+    notFound: "routes/_404.tsx",
+  };
+  const nenv = { ...env, routeTable: async () => nt, importModule: async (f) => nm[f] };
+  const call = (p, method = "GET") =>
+    handleRequest(nenv, { method, url: new URL(`http://x.test${p}`), headers: { origin: "http://x.test", host: "x.test" }, version: 1 });
+  const is404Page = (r, p) => r.status === 404 && String(r.body).includes(`missing ${p}`);
+
+  const ret = await call("/ret");
+  check("notFound: a page loader's return renders _404 with 404", is404Page(ret, "/ret"));
+  check("notFound: headers set before the call are kept", ret.headers["x-kept"] === "1");
+  check("notFound: a throw from deep in the loader renders _404", is404Page(await call("/thrown"), "/thrown"));
+  check("notFound: an action renders _404", is404Page(await call("/act", "POST"), "/act"));
+  check("notFound: a middleware renders _404", is404Page(await call("/guarded/x"), "/guarded/x"));
+  const api = await call("/api/item");
+  check("notFound: an API route answers plain-text 404", api.status === 404 && api.body === "Not Found" && api.headers["content-type"].startsWith("text/plain"));
+  const apiThrown = await call("/api/thrown");
+  check("notFound: a throw in an API route answers plain-text 404", apiThrown.status === 404 && apiThrown.body === "Not Found");
+  check("notFound: the page and its meta() never ran", rendered.length === 0);
+  const early = await call("/early");
+  const earlyBody = await text(early);
+  check("notFound: after an early shell, _404 renders in place (status already 200)", early.status === 200 && earlyBody.includes("missing /early") && !earlyBody.includes("<p>early</p>"));
+  const ok = await call("/ok");
+  check("notFound: other pages are unaffected", ok.status === 200 && ok.body.includes("<p>ok</p>"));
+}
+
 if (failures) {
   console.error(`${failures} failure(s)`);
   process.exit(1);
