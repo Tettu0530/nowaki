@@ -26,6 +26,7 @@ pub const CONFIG_KEYS: &[&str] = &[
     "headers",
     "i18n",
     "images",
+    "cors",
     "plugins",
 ];
 

@@ -239,7 +239,8 @@ fn finish(
     if has_resolve_id || has_load {
         feats.push("virtual modules (resolveId/load)");
     }
-    println!("[nowaki] loaded plugins ({})", feats.join(" + "));
+    // stderr: stdout is the command's own result, and this line would prefix it.
+    eprintln!("[nowaki] loaded plugins ({})", feats.join(" + "));
     Ok((Some(PluginHost { child, bridge }), config))
 }
 
