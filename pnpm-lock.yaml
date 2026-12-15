@@ -18,11 +18,11 @@ importers:
         specifier: workspace:*
         version: link:../../../packages/nowaki-runtime
       preact:
-        specifier: ^11.2.0
-        version: 11.2.0(preact-render-to-string@6.8.3)
+        specifier: ^11.3.0
+        version: 11.3.0(preact-render-to-string@6.8.4)
       preact-render-to-string:
-        specifier: ^6.8.3
-        version: 6.8.3(preact@11.2.0)
+        specifier: ^6.8.4
+        version: 6.8.4(preact@11.3.0)
 
   examples/gallery:
     dependencies:
@@ -30,11 +30,11 @@ importers:
         specifier: workspace:*
         version: link:../../packages/nowaki-runtime
       preact:
-        specifier: ^11.2.0
-        version: 11.2.0(preact-render-to-string@6.8.3)
+        specifier: ^11.3.0
+        version: 11.3.0(preact-render-to-string@6.8.4)
       preact-render-to-string:
-        specifier: ^6.8.3
-        version: 6.8.3(preact@11.2.0)
+        specifier: ^6.8.4
+        version: 6.8.4(preact@11.3.0)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -48,14 +48,14 @@ importers:
         specifier: workspace:*
         version: link:../../packages/nowaki-runtime
       '@tsrx/preact':
-        specifier: ^0.4.16
-        version: 0.4.16(preact@11.2.0)
+        specifier: ^0.4.21
+        version: 0.4.21(preact@11.3.0)
       preact:
-        specifier: ^11.2.0
-        version: 11.2.0(preact-render-to-string@6.8.3)
+        specifier: ^11.3.0
+        version: 11.3.0(preact-render-to-string@6.8.4)
       preact-render-to-string:
-        specifier: ^6.8.3
-        version: 6.8.3(preact@11.2.0)
+        specifier: ^6.8.4
+        version: 6.8.4(preact@11.3.0)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -71,35 +71,35 @@ importers:
   packages/nowaki-markdoc:
     dependencies:
       '@markdoc/markdoc':
-        specifier: 0.5.14
-        version: 0.5.14(@types/react@19.3.0)
+        specifier: 0.7.0
+        version: 0.7.0(@types/react@19.3.0)
     devDependencies:
       '@nowaki-dev/runtime':
         specifier: workspace:*
         version: link:../nowaki-runtime
       preact:
-        specifier: ^11.2.0
-        version: 11.2.0(preact-render-to-string@6.8.3)
+        specifier: ^11.3.0
+        version: 11.3.0(preact-render-to-string@6.8.4)
       preact-render-to-string:
-        specifier: ^6.8.3
-        version: 6.8.3(preact@11.2.0)
+        specifier: ^6.8.4
+        version: 6.8.4(preact@11.3.0)
 
   packages/nowaki-runtime:
     devDependencies:
       preact:
-        specifier: ^11.2.0
-        version: 11.2.0(preact-render-to-string@6.8.3)
+        specifier: ^11.3.0
+        version: 11.3.0(preact-render-to-string@6.8.4)
       preact-render-to-string:
-        specifier: ^6.8.3
-        version: 6.8.3(preact@11.2.0)
+        specifier: ^6.8.4
+        version: 6.8.4(preact@11.3.0)
 
 packages:
 
   '@jridgewell/sourcemap-codec@1.5.5':
     resolution: {integrity: sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og==}
 
-  '@markdoc/markdoc@0.5.14':
-    resolution: {integrity: sha512-3t0YGkTW+ZecVcJgX/5/RLYC6ufpBOW7W/D2OG6M5ctBYbiGQeZ3VCp5dle7T3ptHdKv5QBOg0742OBZOrRUIg==}
+  '@markdoc/markdoc@0.7.0':
+    resolution: {integrity: sha512-ucOnEIfrIu6HePyZiWEDCXmDumXtxmvm6K/avyzurPqQD34VAYGAFnxz9Kxg5mXfPTMHcNxoWsmLyOZmYhWtiQ==}
     engines: {node: '>=14.7.0'}
     peerDependencies:
       '@types/react': '*'
@@ -117,21 +117,21 @@ packages:
     peerDependencies:
       acorn: ^8.9.0
 
-  '@tsrx/core@0.11.0':
-    resolution: {integrity: sha512-Lwxdb1Ri0rz/s0luJVthToiZWpM9GFUYZqF5u2FGCdITEhWE9rx7+d7PJawznUuZapeln3bv0eohFist+efCkQ==}
+  '@tsrx/core@0.13.3':
+    resolution: {integrity: sha512-FWHgRiADKsSTy4NWuZjsknh33IwvzHhBc2+HJxUH6qdl5uTgWvgWvCwFxHE1oW0RbYNHjnsQqfLLNWC5YBBlGg==}
 
-  '@tsrx/preact-runtime@0.2.0':
-    resolution: {integrity: sha512-ZdAzTWwbCMWIJNFYWVo1FRbyg89Q6l6bKIH0rSCW6L9tCwCMgBZWCU+ovm+Dv5GMJR5wy+kOY2thEZmrAxj6/A==}
+  '@tsrx/preact-runtime@0.2.1':
+    resolution: {integrity: sha512-rA1yVBVG0sVuqrP+ktwu5tq52hQrBVvJglJtu6ugQsR9xWnNJjdVQCfggoeoR1emyz4wUG3yPEaEjNwicf+akw==}
     peerDependencies:
       preact: '>=10'
 
-  '@tsrx/preact@0.4.16':
-    resolution: {integrity: sha512-IlVNCHYl7w04m7188XTmy6ic7qO0QDTO3xFCL3x7BCgAG/mo9yS6fkhYtxMW8GKe/2Kzpx34iMkEcYw8ahO8iw==}
+  '@tsrx/preact@0.4.21':
+    resolution: {integrity: sha512-gplhj7HADgHytYQYJqOmth/ZcuB2Yjk87irYepF1+SVSymCZYvlAE5Tb9uQD+S5WEmtKxGZcWH8SGjTmFkFFdQ==}
     peerDependencies:
       preact: '>=10'
 
-  '@tsrx/runtime@0.2.5':
-    resolution: {integrity: sha512-ueNjgjxe+LhLehJm46c4WeOsaiVKFV36DXwGRK4XGQUUMMto4zyxNp4LB/nLAmLhOed9CcIq/WMzHXvny+WPHA==}
+  '@tsrx/runtime@0.2.6':
+    resolution: {integrity: sha512-89G4IbOW36PcXalOgHSroRksPNm0mZ3B0kt0rmkh3M3cexNPeQfE542urNS6OHVP18VfOUGh/HculdpfaGRc0w==}
 
   '@types/estree-jsx@1.0.5':
     resolution: {integrity: sha512-52CcUVNFyfb1A2ALocQw/Dd1BQFNmSdkuC3BkZ6iqhdMfQz7JWOFRuJFloOzjk+6WijU56m9oKXFAXc7o3Towg==}
@@ -165,13 +165,13 @@ packages:
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
 
-  preact-render-to-string@6.8.3:
-    resolution: {integrity: sha512-yg04edGH7f5yfBUV4uyL2brzPB3e26AimLO5WNfUtwoCv8LBJ7Z+dElG8P5v+o8UqMUM6kZhnn4I/HEXNyP0ZQ==}
+  preact-render-to-string@6.8.4:
+    resolution: {integrity: sha512-OsrJuD6MuGhgmrwdqjPU4iJaCLcgLLz9XUBVZmrjzqTgdLZ1dzlCOue+i2L4Tv9gSSw9rhTff5Zgu5lTfP4iZA==}
     peerDependencies:
       preact: '>=10 || >= 11.0.0-0'
 
-  preact@11.2.0:
-    resolution: {integrity: sha512-/HfHI/7N84e6GrWBJ3J280z3mLaRJiDcSvj/A+y/4AbLnND/1UlGHe1sR6oYuTGwId0nP7dqDU9OnLxMPZ7xBg==}
+  preact@11.3.0:
+    resolution: {integrity: sha512-wVrk8JgYg6prRFvdGssPI+ZDFNKc5sAlihtovQ/9ZiLYgqctQMGCzlXuPUeYuAO7WwjTPLhvsrD+xMrHZqdKfg==}
     peerDependencies:
       preact-render-to-string: '>=6.7.0'
     peerDependenciesMeta:
@@ -196,7 +196,7 @@ snapshots:
 
   '@jridgewell/sourcemap-codec@1.5.5': {}
 
-  '@markdoc/markdoc@0.5.14(@types/react@19.3.0)':
+  '@markdoc/markdoc@0.7.0(@types/react@19.3.0)':
     dependencies:
       '@types/react': 19.3.0
 
@@ -206,12 +206,12 @@ snapshots:
     dependencies:
       acorn: 8.19.0
 
-  '@tsrx/core@0.11.0':
+  '@tsrx/core@0.13.3':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
       '@noble/hashes': 2.2.0
       '@sveltejs/acorn-typescript': 1.0.13(acorn@8.19.0)
-      '@tsrx/runtime': 0.2.5
+      '@tsrx/runtime': 0.2.6
       '@types/estree': 1.0.9
       '@types/estree-jsx': 1.0.5
       acorn: 8.19.0
@@ -222,22 +222,22 @@ snapshots:
     transitivePeerDependencies:
       - '@typescript-eslint/types'
 
-  '@tsrx/preact-runtime@0.2.0(preact@11.2.0)':
+  '@tsrx/preact-runtime@0.2.1(preact@11.3.0)':
     dependencies:
-      '@tsrx/runtime': 0.2.5
-      preact: 11.2.0(preact-render-to-string@6.8.3)
+      '@tsrx/runtime': 0.2.6
+      preact: 11.3.0(preact-render-to-string@6.8.4)
 
-  '@tsrx/preact@0.4.16(preact@11.2.0)':
+  '@tsrx/preact@0.4.21(preact@11.3.0)':
     dependencies:
-      '@tsrx/core': 0.11.0
-      '@tsrx/preact-runtime': 0.2.0(preact@11.2.0)
+      '@tsrx/core': 0.13.3
+      '@tsrx/preact-runtime': 0.2.1(preact@11.3.0)
       esrap: 2.4.2
-      preact: 11.2.0(preact-render-to-string@6.8.3)
+      preact: 11.3.0(preact-render-to-string@6.8.4)
       zimmerframe: 1.1.4
     transitivePeerDependencies:
       - '@typescript-eslint/types'
 
-  '@tsrx/runtime@0.2.5': {}
+  '@tsrx/runtime@0.2.6': {}
 
   '@types/estree-jsx@1.0.5':
     dependencies:
@@ -265,13 +265,13 @@ snapshots:
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
 
-  preact-render-to-string@6.8.3(preact@11.2.0):
+  preact-render-to-string@6.8.4(preact@11.3.0):
     dependencies:
-      preact: 11.2.0(preact-render-to-string@6.8.3)
+      preact: 11.3.0(preact-render-to-string@6.8.4)
 
-  preact@11.2.0(preact-render-to-string@6.8.3):
+  preact@11.3.0(preact-render-to-string@6.8.4):
     optionalDependencies:
-      preact-render-to-string: 6.8.3(preact@11.2.0)
+      preact-render-to-string: 6.8.4(preact@11.3.0)
 
   resolve-pkg-maps@1.0.0: {}
 
