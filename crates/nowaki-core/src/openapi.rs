@@ -648,9 +648,10 @@ mod tests {
         if std::env::var_os("NOWAKI_UPDATE_SNAPSHOTS").is_some() {
             fs::write(&path, &got.json).unwrap();
         }
-        let expected = fs::read_to_string(&path).unwrap_or_default();
-        // The snapshot is the document. Compare parsed values so a trailing-newline
-        // difference is the only string check, and key order stays in the file.
+        // Git on Windows checks the fixture out with CRLF. The generator writes LF.
+        let expected = fs::read_to_string(&path)
+            .unwrap_or_default()
+            .replace("\r\n", "\n");
         assert_eq!(
             got.json, expected,
             "openapi document drifted; review tests/fixtures/openapi-document.json"
