@@ -339,6 +339,12 @@ HrefOptions.locale?: string | false;
 HrefOptions.basePath?: boolean;
 export function href(path: StaticRoutePath | Href, options?: HrefOptions): Href;
 export function href(path: string, options?: HrefOptions): string;
+export interface NavigateOptions {}
+NavigateOptions.replace?: boolean;
+NavigateOptions.viewTransition?: boolean;
+NavigateOptions.locale?: string | false;
+NavigateOptions.basePath?: boolean;
+export function navigate(path: StaticRoutePath | Href | string, options?: NavigateOptions): Promise<void>;
 export function getLocale(): string | undefined;
 export function localePath(path: StaticRoutePath | Href, locale?: string): Href;
 export function localePath(path: string, locale?: string): string;

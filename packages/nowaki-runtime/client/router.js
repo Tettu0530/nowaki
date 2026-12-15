@@ -38,12 +38,16 @@ function internalAnchor(target) {
   } catch {
     return null;
   }
-  if (url.origin !== location.origin) return null;
+  return routable(url) ? url : null;
+}
+
+// Whether the router can load `url` as a page: same origin, under basePath, not a file.
+function routable(url) {
+  if (url.origin !== location.origin) return false;
   // Outside nowaki.config basePath is another app on the same host: a full load.
-  if (import.meta.env.BASE_URL !== "/" && !underBase(url.pathname)) return null;
+  if (import.meta.env.BASE_URL !== "/" && !underBase(url.pathname)) return false;
   // A path ending in a file name (/feed.xml, /og/a.png, /robots.txt) is a file, not a page.
-  if (/\.[A-Za-z0-9]+$/.test(url.pathname.split("/").pop())) return null;
-  return url;
+  return !/\.[A-Za-z0-9]+$/.test(url.pathname.split("/").pop());
 }
 
 // nowaki.config basePath. BASE_URL ("/app/", or "/") is inlined at build, and every use is guarded
@@ -192,10 +196,11 @@ function watchPrefetch() {
 // showed the full page). `vt`: the element that opted the link into a View Transition
 // (data-nowaki-transition), false when the browser already animated a back/forward gesture, or
 // null / undefined to let the pages decide. `type`: the transition's type, "forward" or "back".
-async function navigate(url, { push = true, intercept = push, vt, type = "forward" } = {}) {
+// `replace` (navigate() from the navigation module) replaces the current history entry.
+async function navigate(url, { push = true, intercept = push, vt, type = "forward", replace = false } = {}) {
   const slot = intercept ? interceptFor(url) : null;
   const token = ++navToken;
-  const go = (entry) => apply(entry, slot, push, token, url.hash);
+  const go = (entry) => apply(entry, slot, push, token, url.hash, replace);
   navVt = vt;
   navType = type;
 
@@ -243,18 +248,18 @@ async function navigate(url, { push = true, intercept = push, vt, type = "forwar
 // Pages are cached without the #hash, and the link's own goes on the pushed URL. Resolves to the
 // URL to scroll for, or to nothing after a slot swap (the page stays where it is) and after a swap
 // a newer navigation superseded.
-function apply(entry, slot, push, token, hash) {
+function apply(entry, slot, push, token, hash, replace) {
   const { doc, finalUrl, timing } = entry;
   // Opted in by the link, else by the page on screen or the one coming (`export const
   // viewTransition`, whose <meta> document.mjs puts in the head). A fragment has no head of its own.
   const opted = navVt ?? (vtPage(document) || vtPage(doc));
   if (!entry.slot) {
     return swap(opted, token, () => {
-      if (push) scrollPos.set(curKey, window.scrollY);
+      if (push && !replace) scrollPos.set(curKey, window.scrollY);
       document.title = doc.title;
       syncHead(doc);
       document.body.replaceWith(stampNonce(doc.body.cloneNode(true)));
-      if (push) history.pushState({ nowaki: (curKey = newKey()), i: ++histIdx }, "", finalUrl + hash);
+      if (push) pushEntry({ nowaki: (curKey = newKey()), i: replace ? histIdx : ++histIdx }, finalUrl + hash, replace);
       curDoc = location.pathname + location.search;
     }, () => {
       hydrateIslands(document);
@@ -273,7 +278,7 @@ function apply(entry, slot, push, token, hash) {
   const body = stampNonce(doc.body.cloneNode(true));
   body.querySelector("template[data-nowaki-head]")?.remove();
   return swap(opted, token, () => {
-    if (push) {
+    if (push && !replace) {
       scrollPos.set(curKey, window.scrollY);
       saveSlots(curKey);
     }
@@ -285,7 +290,7 @@ function apply(entry, slot, push, token, hash) {
       }
     }
     slot.replaceChildren(...body.childNodes);
-    if (push) history.pushState({ nowaki: (curKey = newKey()), i: ++histIdx, slot: 1 }, "", finalUrl + hash);
+    if (push) pushEntry({ nowaki: (curKey = newKey()), i: replace ? histIdx : ++histIdx, slot: 1 }, finalUrl + hash, replace);
   }, () => {
     if (tpl) loadPageScripts(tpl.content);
     slotShown(slot);
@@ -293,6 +298,8 @@ function apply(entry, slot, push, token, hash) {
     document.dispatchEvent(new CustomEvent("nowaki:page-load", { detail: { url: finalUrl, slot: slot.getAttribute("name"), timing } }));
   });
 }
+
+const pushEntry = (state, url, replace) => (replace ? history.replaceState(state, "", url) : history.pushState(state, "", url));
 
 // View Transitions are opt-in: a link with data-nowaki-transition (<Link viewTransition>), on the
 // <a> or an ancestor, or a page that exports `viewTransition` (this <meta> in its head region).
@@ -576,6 +583,22 @@ export function installRouter() {
   };
   document.addEventListener("mouseover", onHover, { passive: true });
   document.addEventListener("touchstart", onHover, { passive: true });
+  // navigate() from the navigation module: a link click's navigation, from code. A URL the router
+  // can't load as a page (another origin, outside basePath, a file) is a full load; one that only
+  // changes the #hash is left to the browser too.
+  window.__nowakiNavigate = (href, { replace = false, viewTransition } = {}) => {
+    const url = new URL(href, location.href);
+    const same = url.pathname === location.pathname && url.search === location.search;
+    if (!routable(url) || same) {
+      if (replace) location.replace(url.href);
+      else location.assign(url.href);
+      return Promise.resolve();
+    }
+    const vt = viewTransition === undefined ? null : !!viewTransition;
+    return navigate(url, { push: true, replace, vt }).then((final) => {
+      if (final) scrollToHash(url.hash);
+    });
+  };
   // islands.js calls this for a prefetch anchor rendered after the router loaded (an island).
   window.__nowakiObservePrefetch = (root) => {
     observePrefetch(root);

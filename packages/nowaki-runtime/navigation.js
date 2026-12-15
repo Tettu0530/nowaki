@@ -62,6 +62,33 @@ export function href(path, { locale, basePath } = {}) {
   return basePath === false ? s : withBase(s);
 }
 
+/// A client navigation to `path`, as a click on a link to it runs: the router fetches the page and
+/// swaps it in (history, scroll, loading boundaries, View Transitions). A root-relative path goes
+/// through href() (locale, basePath); a relative or absolute URL is used as is. The router loads
+/// first if it hasn't yet. Without one (a page with no islands), or for a URL it can't load (another
+/// origin, outside basePath, a file), it is a full load. Only http(s) URLs: anything else throws.
+/// Browser only.
+export function navigate(path, { replace = false, viewTransition, locale, basePath } = {}) {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    throw new Error("navigate() runs in the browser");
+  }
+  const s = String(path);
+  const url = new URL(s.startsWith("/") && !s.startsWith("//") ? href(s, { locale, basePath }) : s, location.href);
+  // `javascript:` / `data:` would run or show content instead of navigating.
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new TypeError(`navigate(): only http(s) URLs, got ${url.protocol}`);
+  }
+  const full = () => (replace ? location.replace(url.href) : location.assign(url.href));
+  const go = () => {
+    if (window.__nowakiNavigate) return window.__nowakiNavigate(url.href, { replace, viewTransition });
+    full();
+  };
+  if (url.origin !== location.origin || window.__nowakiNavigate || !window.__nowakiLoadRouter) {
+    return Promise.resolve(url.origin === location.origin ? go() : full());
+  }
+  return window.__nowakiLoadRouter().then(go);
+}
+
 const STATE = Symbol.for("nowaki.locale");
 let parsed = { raw: null, value: null };
 

@@ -18,6 +18,8 @@ Types for `@nowaki-dev/runtime/navigation`: typed links and the i18n helpers. `n
 | [`Link`](#link) | Component | A typed `<a>`. |
 | [`HrefOptions`](#hrefoptions) | Interface | Options of [`href`](#href-1). |
 | [`href`](#href-1) | Function | The browser path of a route path, the way `<Link>` builds its href: in the current locale (with `i18n`; a path that already has a locale prefix keeps it) and under basePath. |
+| [`NavigateOptions`](#navigateoptions) | Interface | Options of [`navigate`](#navigate). |
+| [`navigate`](#navigate) | Function | A client navigation to `path`, as a click on a `<Link href={path}>` runs it: the client router fetches the page and swaps it in, with history, scroll, loading and error boundaries, intercepting routes and View Transitions as for a link. |
 | [`getLocale`](#getlocale) | Function | The current locale with `i18n` in nowaki.config (`ctx.locale` of the request being rendered, usable in components, layouts and islands). |
 | [`localePath`](#localepath) | Function | `path` in `locale`, default the current one, without basePath: `localePath("/about", "ja")` → `"/ja/about"`, `localePath("/ja/about", "en")` → `"/about"` when `en` is the default locale, and `localePath(route("/photo/[id]", { id: "1" }), "ja")` → `"/ja/photo/1"`. |
 | [`setLocale`](#setlocale) | Function | Remembers `locale` as the visitor's choice when nowaki.config has `i18n.detect`: sets the `nowaki_locale` cookie (Path = basePath, one year, SameSite=Lax), which the site's root follows instead of `Accept-Language`. |
@@ -64,7 +66,7 @@ export type Href = string & {
 
 A checked href: what `route()`, `href()`, `localePath()` and `routePath()` return.
 
-Used by: [`route`](#route), [`LinkProps`](#linkprops), [`href`](#href-1), [`localePath`](#localepath), [`routePath`](#routepath-1).
+Used by: [`route`](#route), [`LinkProps`](#linkprops), [`href`](#href-1), [`navigate`](#navigate), [`localePath`](#localepath), [`routePath`](#routepath-1).
 
 ### route
 
@@ -197,6 +199,59 @@ href("/api/x", { locale: false }) // "/gallery/api/x"
 ```
 
 Uses: [`StaticRoutePath`](#staticroutepath), [`Href`](#href), [`HrefOptions`](#hrefoptions).
+
+### NavigateOptions
+
+Interface. `import type { NavigateOptions } from "@nowaki-dev/runtime/navigation";`
+
+```ts
+export interface NavigateOptions {
+    replace?: boolean;
+    viewTransition?: boolean;
+    locale?: string | false;
+    basePath?: boolean;
+}
+```
+
+Options of [`navigate`](#navigate).
+
+Members:
+
+- `replace`: Replaces the current history entry instead of adding one (like `location.replace`).
+- `viewTransition`: `true` runs the navigation as a View Transition, as `<Link viewTransition>` does; `false`
+  never does. Omitted, the pages' `export const viewTransition` decides, as for a plain link.
+- `locale`: For a root-relative path, passed to [`href`](#href-1): another locale, or `false` for none.
+- `basePath`: For a root-relative path, passed to [`href`](#href-1): `false` leaves basePath out.
+
+Used by: [`navigate`](#navigate).
+
+### navigate
+
+Function. `import { navigate } from "@nowaki-dev/runtime/navigation";`
+
+```ts
+export function navigate(path: StaticRoutePath | Href | string, options?: NavigateOptions): Promise<void>;
+```
+
+A client navigation to `path`, as a click on a `<Link href={path}>` runs it: the client router
+fetches the page and swaps it in, with history, scroll, loading and error boundaries,
+intercepting routes and View Transitions as for a link. Call it from island code (an event
+handler, an effect). A root-relative path goes through [`href`](#href-1) (current locale,
+basePath); a query string and hash are kept; a relative or absolute URL is used as is.
+Resolves once the new page is on screen.
+
+The router loads first if the page hasn't loaded it yet. A URL it can't load as a page (another
+origin, outside basePath, a file such as `/feed.xml`), or a page without the router, gets a full
+load (`location.assign`, or `location.replace` with `replace`). Only `http:` / `https:` URLs:
+anything else (`javascript:`, `data:`) throws a `TypeError`. When `path` comes from user input,
+also check it is one of your own paths. Throws when called on the server.
+
+```tsx
+navigate(route("/blog/[slug]", { slug }))
+navigate(`${href("/search")}?q=${encodeURIComponent(q)}`, { replace: true })
+```
+
+Uses: [`StaticRoutePath`](#staticroutepath), [`Href`](#href), [`NavigateOptions`](#navigateoptions).
 
 ### getLocale
 
@@ -331,7 +386,7 @@ Routes without params, usable as a `<Link href>` as written.
 
 Uses: [`Keys`](#keys), [`ParamsOf`](#paramsof).
 
-Used by: [`LinkProps`](#linkprops), [`href`](#href-1), [`localePath`](#localepath).
+Used by: [`LinkProps`](#linkprops), [`href`](#href-1), [`navigate`](#navigate), [`localePath`](#localepath).
 
 ### RouteArgs
 

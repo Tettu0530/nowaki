@@ -376,7 +376,8 @@ Things a client component does with `next/navigation` hooks:
 | `usePathname()` | `location.pathname`, or `routePath(location.href)` for the path without basePath and locale |
 | `useSearchParams()` | `new URL(location.href).searchParams` |
 | `useParams()` | pass the params from the page as props |
-| `useRouter().push(url)` | `location.assign(href(url))` (a full load; see [gaps](#what-has-no-equivalent)) |
+| `useRouter().push(url)` | `navigate(url)` from `@nowaki-dev/runtime/navigation` |
+| `useRouter().replace(url)` | `navigate(url, { replace: true })` |
 | `useRouter().refresh()` | `location.reload()` |
 
 Nowaki also has Jetstream islands (`export const live`), whose state stays on the server and
@@ -737,8 +738,6 @@ are in [docs/deploy/](./deploy/).
   per page (`revalidate`) and tags are set per page (`tags`), not per request.
 - **`notFound()` from a loader.** A loader sets `ctx.status(404)` and the page renders the
   not-found UI; it can't hand off to `_404.tsx`.
-- **Programmatic client navigation.** There is no public `router.push()`; an island uses
-  `location.assign()` (a full load), or renders a link.
 - **Per-route runtime.** `export const runtime = "edge"` has no counterpart: the adapter is
   chosen for the whole app.
 - **Middleware rewrites and conditional rules.** Rewrites are static config rules and internal
