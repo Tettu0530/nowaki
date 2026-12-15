@@ -464,6 +464,67 @@ const text = async (res) => res.body ?? (await new Response(res.stream).text());
   check("layout meta: the 404 page's own title wins over the layouts'", missing.status === 404 && missing.title === "Missing" && missing.lang === "en");
 }
 
+// titleTemplate: the nearest layout's frames a title set below it; `false` (a deeper layout or the
+// page) turns it off; the template's own layout's title is used as written; Open Graph keeps the
+// unframed title; `meta.titleTemplate` beats the export; the 404 page gets the root's.
+{
+  const { pageMeta } = await import("../packages/nowaki-runtime/server/document.mjs");
+  const tm = {
+    "routes/_layout.tsx": { title: "Acme", titleTemplate: "%s — Acme", meta: { openGraph: { siteName: "Acme" } }, default: ({ children }) => h("div", null, children) },
+    "routes/blog/_layout.tsx": { meta: { titleTemplate: "%s | Blog" }, titleTemplate: "ignored %s", default: ({ children }) => h("div", null, children) },
+    "routes/plain/_layout.tsx": { titleTemplate: false, default: ({ children }) => h("div", null, children) },
+    "routes/sect/_layout.tsx": { title: "Section", default: ({ children }) => h("div", null, children) },
+    "routes/index.tsx": { default: () => h("p", null, "home") },
+    "routes/about.tsx": { title: "About", default: () => h("p", null, "about") },
+    "routes/dollar.tsx": { title: "Cost $& $1", default: () => h("p", null, "d") },
+    "routes/landing.tsx": { meta: { title: "Acme — the fast one", titleTemplate: false }, default: () => h("p", null, "l") },
+    "routes/blog/post.tsx": { meta: () => ({ title: "Hello", description: "d" }), default: () => h("p", null, "post") },
+    "routes/plain/x.tsx": { title: "Plain", default: () => h("p", null, "x") },
+    "routes/sect/x.tsx": { default: () => h("p", null, "s") },
+    "routes/_404.tsx": { title: "Not found", default: () => h("p", null, "404") },
+  };
+  const lit = (...parts) => parts.map((l) => ({ lit: l }));
+  const tt = {
+    routes: [
+      { file: "routes/index.tsx", segments: [], dir: "", isApi: false },
+      { file: "routes/about.tsx", segments: lit("about"), dir: "", isApi: false },
+      { file: "routes/dollar.tsx", segments: lit("dollar"), dir: "", isApi: false },
+      { file: "routes/landing.tsx", segments: lit("landing"), dir: "", isApi: false },
+      { file: "routes/blog/post.tsx", segments: lit("blog", "post"), dir: "/blog", isApi: false },
+      { file: "routes/plain/x.tsx", segments: lit("plain", "x"), dir: "/plain", isApi: false },
+      { file: "routes/sect/x.tsx", segments: lit("sect", "x"), dir: "/sect", isApi: false },
+    ],
+    layouts: [
+      { prefix: "", file: "routes/_layout.tsx" },
+      { prefix: "/blog", file: "routes/blog/_layout.tsx" },
+      { prefix: "/plain", file: "routes/plain/_layout.tsx" },
+      { prefix: "/sect", file: "routes/sect/_layout.tsx" },
+    ],
+    middleware: [],
+    notFound: "routes/_404.tsx",
+  };
+  const tenv = {
+    ...env,
+    routeTable: async () => tt,
+    importModule: async (file) => tm[file],
+    renderDocument: ({ mod, body, meta }) => JSON.stringify({ ...pageMeta(meta, mod), body }),
+  };
+  const title = async (path) => {
+    const res = await handleRequest(tenv, { method: "GET", url: new URL(`http://x.test${path}`), headers: {}, version: 1 });
+    return JSON.parse(res.body);
+  };
+  check("titleTemplate: frames a page's title", (await title("/about")).title === "About — Acme");
+  check("titleTemplate: the template's own layout's title is used as written", (await title("/")).title === "Acme");
+  check("titleTemplate: `$` in a title is kept as written", (await title("/dollar")).title === "Cost $& $1 — Acme");
+  check("titleTemplate: a page's `false` turns it off", (await title("/landing")).title === "Acme — the fast one");
+  const post = await title("/blog/post");
+  check("titleTemplate: the nearest layout's wins, meta.titleTemplate over the export", post.title === "Hello | Blog");
+  check("titleTemplate: Open Graph keeps the unframed title", post.head.includes('og:title" content="Hello"'));
+  check("titleTemplate: a deeper layout's `false` turns it off", (await title("/plain/x")).title === "Plain");
+  check("titleTemplate: a deeper layout's own title is framed by the root's", (await title("/sect/x")).title === "Section — Acme");
+  check("titleTemplate: the 404 page gets the root's", (await title("/nope")).title === "Not found — Acme");
+}
+
 // A page loader that returns a result (ctx.redirect() / json() / html() / text(), a Response)
 // answers with it: the page and its meta() never run, also when the page wouldn't throw on it.
 {

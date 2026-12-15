@@ -19,6 +19,7 @@ Declared in [runtime.md](runtime.md#pagemodule).
 | `action` | `Action` | Runs on every method but GET, HEAD and OPTIONS. See [`Action`](runtime.md#action). |
 | `meta` | `Meta \| MetaFn<D>` | The page's metadata: an object, or a function of the loader data (see [`MetaFn`](runtime.md#metafn)). See [`Meta`](runtime.md#meta), [`MetaFn`](runtime.md#metafn). |
 | `title` | `string` | `<title>`. |
+| `titleTemplate` | `false` | `false` opts the page out of its layouts' `titleTemplate`. |
 | `head` | `string` | Raw HTML put in `<head>` as written (no escaping: never build it from user input). |
 | `lang` | `string` | `<html lang>`. |
 | `htmlAttrs` | `DocumentAttrs` | Attributes for `<html>` / `<body>` (`export const htmlAttrs` / `bodyAttrs` in a route or layout, or from `meta()`). See [`DocumentAttrs`](runtime.md#documentattrs). |
@@ -46,6 +47,7 @@ Declared in [runtime.md](runtime.md#layoutmodule).
 | `loader` | `Loader<D>` | A server-only loader. See [`Loader`](runtime.md#loader). |
 | `meta` | `Meta \| MetaFn<D>` | Defaults for every page under the layout: the page's (and nearer layouts') values win, and `openGraph` and `twitter` merge one level deep. See [`Meta`](runtime.md#meta), [`MetaFn`](runtime.md#metafn). |
 | `title` | `string` | The `<title>` of pages under the layout that set none. |
+| `titleTemplate` | `string \| false` | Frames the `<title>` of the pages below the layout: `%s` is replaced with their title (`"%s — Acme"`). |
 | `head` | `string` | Raw HTML added to the `<head>` of every page under the layout (root layout first, before the page's own `head`). |
 | `lang` | `string` | `<html lang>` of pages under the layout that set none. |
 | `htmlAttrs` | `DocumentAttrs` | Attributes for `<html>` / `<body>` (`export const htmlAttrs` / `bodyAttrs` in a route or layout, or from `meta()`). See [`DocumentAttrs`](runtime.md#documentattrs). |
@@ -124,6 +126,7 @@ From `api/route-exports.txt`, the exports the runtime reads. `<METHOD>` stands f
 | `streaming` | [`Streaming`](runtime.md#streaming) (page) |
 | `tags` | [`RouteTags`](runtime.md#routetags) (ISR page) |
 | `title` | string (page, layout; [`PageModule`](runtime.md#pagemodule) / [`LayoutModule`](runtime.md#layoutmodule)) |
+| `titleTemplate` | string \| false (layout; a page takes only false; [`PageModule`](runtime.md#pagemodule) / [`LayoutModule`](runtime.md#layoutmodule)) |
 | `viewTransition` | [`ViewTransition`](runtime.md#viewtransition) (page) |
 
 Not route exports any more (the runtime refuses them with an error):

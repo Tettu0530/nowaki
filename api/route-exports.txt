@@ -34,6 +34,7 @@ staticPaths: StaticPaths (dynamic page, file route)  # packages/nowaki-runtime/s
 streaming: Streaming (page)  # crates/nowaki-core/src/budget.rs, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/sidecar.mjs
 tags: RouteTags (ISR page)  # packages/nowaki-runtime/server/cache-headers.mjs, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/sidecar.mjs
 title: string (page, layout; PageModule / LayoutModule)  # packages/nowaki-runtime/server/document-meta.mjs, packages/nowaki-runtime/server/document.mjs
+titleTemplate: string | false (layout; a page takes only false; PageModule / LayoutModule)  # packages/nowaki-runtime/server/document-meta.mjs
 viewTransition: ViewTransition (page)  # packages/nowaki-runtime/server/document.mjs
 
 [ignored]

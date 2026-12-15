@@ -17,8 +17,9 @@ export const isObj = (v) => v !== null && typeof v === "object" && !Array.isArra
 export async function documentMeta(env, table, file, mod, version, ctx, data, layoutData, slotFiles) {
   const layers = await layoutLayers(env, table, file, version, ctx, layoutData);
   const page = await pageLayer(mod, { data, params: ctx.params, url: ctx.url }, file);
-  const meta = await withRouteCss(env, file, mod, version, withLayouts(page, layers), slotFiles);
-  const seo = withSeo(env, ctx, mod, meta, page, layers);
+  const { doc, title } = withLayouts(page, layers, env.dev === true ? file : null);
+  const meta = await withRouteCss(env, file, mod, version, doc, slotFiles);
+  const seo = withSeo(env, ctx, mod, meta, page, layers, title);
   return withDocAttrs(withFonts(env, await withScripts(env, table, file, mod, version, seo, slotFiles)), page, layers);
 }
 
@@ -27,10 +28,12 @@ export async function documentMeta(env, table, file, mod, version, ctx, data, la
 // `head` / `lang` exports; for `htmlAttrs` / `bodyAttrs` the export merges first, then meta's.
 function layer(mod, dyn) {
   const str = (v) => (typeof v === "string" ? v : undefined);
+  const tpl = (v) => (typeof v === "string" || v === false ? v : undefined);
   const m = isObj(dyn) ? dyn : undefined;
   return {
     seo: m,
     title: str(m?.title) ?? str(mod.title),
+    titleTemplate: tpl(m?.titleTemplate) ?? tpl(mod.titleTemplate),
     head: str(m?.head) ?? str(mod.head),
     lang: str(m?.lang) ?? str(mod.lang),
     htmlAttrs: [mod.htmlAttrs, m?.htmlAttrs],
@@ -77,21 +80,56 @@ async function layoutLayers(env, table, file, version, ctx, layoutData) {
 
 // The document's `title` and `lang`: the page's, else the nearest layout's that sets one (leaf →
 // root). `head` and the attributes combine in withSeo / withDocAttrs.
-function withLayouts(page, layers) {
+// `titleTemplate` ("%s — Site"): the nearest layout's (leaf → root) frames a title set below that
+// layout (by the page or a deeper layout); `false` there, or on the page, turns it off. A title
+// from the template's own layout or one above it is used as written. `doc.title` is the framed
+// <title>; `title` stays unframed for Open Graph / Twitter. `devFile` (dev only) is the page file,
+// for warnings.
+function withLayouts(page, layers, devFile) {
   let title = page.title;
   let lang = page.lang;
+  let from = title === undefined ? -1 : layers.length; // where the title came from; the page is last
   for (let i = layers.length - 1; i >= 0 && (title === undefined || lang === undefined); i--) {
-    title ??= layers[i].title;
+    if (title === undefined && layers[i].title !== undefined) [title, from] = [layers[i].title, i];
     lang ??= layers[i].lang;
   }
-  return { title, head: page.head, lang };
+  let framed = title;
+  if (typeof page.titleTemplate === "string" && devFile) {
+    warnOnce(devFile, `${devFile}: a page's \`titleTemplate\` only takes \`false\` (a template frames the titles below a layout)`);
+  }
+  if (title !== undefined && page.titleTemplate !== false) {
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const t = layers[i].titleTemplate;
+      if (t === undefined) continue;
+      if (t !== false && from > i) framed = frame(t, title, devFile);
+      break;
+    }
+  }
+  return { doc: { title: framed, head: page.head, lang }, title };
+}
+
+// `%s` replaced once, as written (no other placeholders). A template without one is the whole
+// title (a dev warning: probably a mistake).
+function frame(template, title, devFile) {
+  if (!template.includes("%s")) {
+    if (devFile) warnOnce(template, `titleTemplate "${template}" has no %s: it replaces the page title`);
+    return template;
+  }
+  return template.replace("%s", () => title);
+}
+
+const warned = new Set();
+function warnOnce(key, message) {
+  if (warned.has(key)) return;
+  warned.add(key);
+  console.warn(`[nowaki] ${message}`);
 }
 
 // The typed meta's head tags (seo.mjs), from the layers' meta merged root first and the page's
 // last (later values win; `openGraph` / `twitter` merge one level deep, so site-wide defaults like
 // openGraph.siteName stay). They go after the route CSS and before the page's own `head`, followed
 // by the layouts' `head` strings (root first).
-function withSeo(env, ctx, mod, meta, page, layers) {
+function withSeo(env, ctx, mod, meta, page, layers, title) {
   const seos = [];
   const layoutHeads = [];
   for (const l of layers) {
@@ -100,7 +138,7 @@ function withSeo(env, ctx, mod, meta, page, layers) {
   }
   if (page.seo) seos.push(page.seo);
   if (seos.length === 0 && layoutHeads.length === 0) return meta;
-  const opts = { title: meta.title, pathname: ctx.url.pathname, origin: ctx.url.origin, site: env.site, trailingSlash: env.trailingSlash, staticOutput: env.staticOutput === true };
+  const opts = { title, pathname: ctx.url.pathname, origin: ctx.url.origin, site: env.site, trailingSlash: env.trailingSlash, staticOutput: env.staticOutput === true };
   const tags = [seos.length ? seoTags(mergeMeta(...seos), opts) : "", ...layoutHeads].filter(Boolean).join("\n");
   if (!tags) return meta;
   const head = typeof meta.head === "string" ? meta.head : "";
