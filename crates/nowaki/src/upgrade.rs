@@ -431,7 +431,7 @@ mod tests {
         let plan = Plan::new(root, pkg, Some(to)).unwrap();
         let mut facts = readiness::Facts::read(root, plan.runtime_range());
         facts.node = Some("22.11.0".into());
-        facts.rustc = Some("1.97.0".into());
+        facts.rustc = Some("1.98.0".into());
         facts.port_env = None;
         let found =
             (check || needs_report(plan.target.as_ref(), facts.current.as_ref())).then(|| {

@@ -217,7 +217,7 @@ scaffolder (0.19.0 to 0.19.2 were skipped by the CLI and runtime).
   the app's runtime is older than 0.19.3. Behind a proxy that rewrites `Host`, forward the
   public host as `x-forwarded-host` and set `NOWAKI_TRUST_PROXY=1`, or same-origin calls are
   rejected too.
-- **Building from source needs Rust 1.97** (`cargo install nowaki`). The npm packages are
+- **Building from source needs Rust 1.98** (`cargo install nowaki`). The npm packages are
   unaffected. Flagged as a Check when `rustc` is older.
 
 ## 0.20.0 (the API freeze)

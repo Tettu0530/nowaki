@@ -370,6 +370,8 @@ pub fn parse_budget(path: &Path, source: &str) -> Result<Option<f64>> {
                 };
                 let key = match &p.key {
                     PropertyKey::StaticIdentifier(k) => k.name.as_str(),
+                    // `{ "js": 8 }`: a static string key since oxc 0.162.
+                    PropertyKey::StaticStringLiteral(s) => s.value.as_str().unwrap_or_default(),
                     PropertyKey::StringLiteral(s) => s.value.as_str().unwrap_or_default(),
                     _ => continue,
                 };

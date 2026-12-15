@@ -12,6 +12,12 @@ milestone's worth of work; the codename is noted per entry.
 
 ## [Unreleased]
 
+### Changed
+- **Building Nowaki from source needs Rust 1.98 or newer** (was 1.97), because oxc 0.162 does.
+  `rust-version` and the MSRV CI job are 1.98. The npm packages are unaffected.
+- Updated oxc to 0.162 and `oxc_resolver` to 11.25. A route's `export const budget` with a
+  quoted key (`{ "js": 8 }`) still reads after oxc's change to static string keys.
+
 ### Fixed
 - **A page loader that returns `ctx.redirect()`, `ctx.json()` / `html()` / `text()` or a
   `Response` answers with it.** The page used to render with the result object as its `data`

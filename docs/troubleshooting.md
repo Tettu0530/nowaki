@@ -50,7 +50,7 @@ the cloudflare adapter needs @nowaki-dev/runtime: @nowaki-dev/runtime is not ins
 
 **Cause:** the `nowaki` npm package ships binaries for macOS (arm64, x64), Linux glibc (x64,
 arm64) and Windows x64. musl (Alpine) and Windows arm64 have none. **Fix:** use a glibc image
-(`node:22-bookworm-slim`), or build the CLI with `cargo install nowaki` (Rust 1.97 or newer).
+(`node:22-bookworm-slim`), or build the CLI with `cargo install nowaki` (Rust 1.98 or newer).
 
 ## Config
 
