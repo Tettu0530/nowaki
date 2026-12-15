@@ -14,12 +14,12 @@
 //! (TypeScript takes ~150 ms) happens once, not on every build or dev reload.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use comrak::adapters::SyntaxHighlighterAdapter;
+use comrak::adapters::{SyntaxHighlightMeta, SyntaxHighlighterAdapter};
 use comrak::plugins::syntect::{SyntectAdapter, SyntectAdapterBuilder};
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -154,10 +154,9 @@ impl CachedAdapter {
     }
 }
 
-/// A cache key part for tag attributes, independent of the map's order.
-fn attrs_key(attributes: &HashMap<&'static str, Cow<'_, str>>) -> String {
-    let mut pairs: Vec<String> = attributes.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    pairs.sort();
+/// A cache key part for tag attributes (a `BTreeMap`, so already in key order).
+fn attrs_key(attributes: &BTreeMap<&str, Cow<'_, str>>) -> String {
+    let pairs: Vec<String> = attributes.iter().map(|(k, v)| format!("{k}={v}")).collect();
     pairs.join("\u{1f}")
 }
 
@@ -165,34 +164,35 @@ impl SyntaxHighlighterAdapter for CachedAdapter {
     fn write_highlighted(
         &self,
         output: &mut dyn fmt::Write,
-        lang: Option<&str>,
-        code: &str,
+        highlight: &SyntaxHighlightMeta<'_>,
     ) -> fmt::Result {
-        let key = format!("code|{}|{code}", lang.unwrap_or(""));
+        let key = format!("code|{}|{}", highlight.lang, highlight.code);
         self.cached(output, &key, |s| {
-            self.syntect().write_highlighted(s, lang, code)
+            self.syntect().write_highlighted(s, highlight)
         })
     }
 
     fn write_pre_tag(
         &self,
         output: &mut dyn fmt::Write,
-        attributes: HashMap<&'static str, Cow<'_, str>>,
+        highlight: &SyntaxHighlightMeta<'_>,
+        attributes: BTreeMap<&str, Cow<'_, str>>,
     ) -> fmt::Result {
-        let key = format!("pre|{}", attrs_key(&attributes));
+        let key = format!("pre|{}|{}", highlight.lang, attrs_key(&attributes));
         self.cached(output, &key, |s| {
-            self.syntect().write_pre_tag(s, attributes)
+            self.syntect().write_pre_tag(s, highlight, attributes)
         })
     }
 
     fn write_code_tag(
         &self,
         output: &mut dyn fmt::Write,
-        attributes: HashMap<&'static str, Cow<'_, str>>,
+        highlight: &SyntaxHighlightMeta<'_>,
+        attributes: BTreeMap<&str, Cow<'_, str>>,
     ) -> fmt::Result {
-        let key = format!("code-tag|{}", attrs_key(&attributes));
+        let key = format!("code-tag|{}|{}", highlight.lang, attrs_key(&attributes));
         self.cached(output, &key, |s| {
-            self.syntect().write_code_tag(s, attributes)
+            self.syntect().write_code_tag(s, highlight, attributes)
         })
     }
 }
