@@ -12,6 +12,12 @@ milestone's worth of work; the codename is noted per entry.
 
 ## [Unreleased]
 
+### Added
+- **OpenAPI 3.1 for API routes.** Opt-in `openapi: { title, version }` in `nowaki.config`.
+  `nowaki openapi` writes the document (paths, methods, path parameters from `routes/api`).
+  `nowaki dev` serves the same JSON at `GET /__nowaki/openapi.json`. Pages and file routes are
+  left out, and request or response schemas are not invented. Production does not serve the URL.
+
 ### Fixed
 - **A page loader that returns `ctx.redirect()`, `ctx.json()` / `html()` / `text()` or a
   `Response` answers with it.** The page used to render with the result object as its `data`

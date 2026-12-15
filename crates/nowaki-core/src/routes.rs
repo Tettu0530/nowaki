@@ -1,6 +1,6 @@
 //! File-based route enumeration under `routes/`, shared by the build (route CSS, page scripts,
-//! budgets, URL conflict checks), typegen, prerender, and the tests that compare it with
-//! router.mjs.
+//! budgets, URL conflict checks), typegen, prerender, the OpenAPI document, and the tests that
+//! compare it with router.mjs.
 //!
 //! Route path patterns use Nowaki's on-disk syntax (`/blog/[slug]`, `/files/[...path]`).
 //! Convention files (`_layout`, `loading`, …), API routes, file routes, and slot and intercepting
@@ -133,6 +133,19 @@ pub fn is_file_route_stem(stem: &str) -> bool {
 /// API routes and file routes: neither renders a page (no typegen entry, no page budget).
 pub fn is_endpoint_rel(rel: &str) -> bool {
     is_api_route_rel(rel) || stem_from_rel(rel).is_some_and(|s| is_file_route_stem(&s))
+}
+
+/// An API route module (`routes/api/**`, route groups ignored): not a page, not a file route
+/// (`feed.xml.ts`), and not a convention, slot, or intercepting file. OpenAPI lists these and
+/// nothing else.
+pub fn is_api_module_rel(rel: &str) -> bool {
+    let Some(stem) = stem_from_rel(rel) else {
+        return false;
+    };
+    is_api_route_rel(rel)
+        && !is_file_route_stem(&stem)
+        && !is_convention_source(file_base_name(&stem))
+        && !is_slot_or_intercept_rel(rel)
 }
 
 /// The stem path without extension (`blog/[slug].tsx` → `blog/[slug]`); None when the extension
@@ -514,6 +527,14 @@ mod tests {
         assert!(is_endpoint_rel("og/[card].png.ts"));
         assert!(is_endpoint_rel("api/hello.ts"));
         assert!(!is_endpoint_rel("blog/[slug].tsx"));
+        assert!(is_api_module_rel("api/hello.ts"));
+        assert!(is_api_module_rel("(shop)/api/health.ts"));
+        assert!(is_api_module_rel("api/v1.2/index.ts"));
+        assert!(!is_api_module_rel("api/feed.xml.ts"));
+        assert!(!is_api_module_rel("feed.xml.ts"));
+        assert!(!is_api_module_rel("index.tsx"));
+        assert!(!is_api_module_rel("api/_middleware.ts"));
+        assert!(!is_api_module_rel("api/@modal/x.ts"));
         assert_eq!(typegen_entry("feed.xml.ts"), None);
         assert!(!is_static_prerender_stem("_404"));
         assert!(!is_static_prerender_stem("loading"));

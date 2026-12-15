@@ -170,6 +170,15 @@ await rejects({ basepath: "/app" }, /^unknown top-level key "basepath"\. Did you
 await rejects({ redirect: [] }, /Did you mean "redirects"\?/, "a missing s");
 await rejects({ trailingSlashes: "never" }, /Did you mean "trailingSlash"\?/, "an extra suffix");
 await rejects({ telemetry: {} }, /unknown top-level key "telemetry"\. \(allowed: site, fonts/, "no hint when nothing is close");
+eq(
+  (await normalizeConfig({ openapi: { title: " Shop ", version: "1.0.0" } })).openapi,
+  { title: "Shop", version: "1.0.0" },
+  "openapi title and version are trimmed",
+);
+await rejects({ openapi: {} }, /openapi\.title/, "openapi needs a title");
+await rejects({ openapi: { title: "A", version: "  " } }, /openapi\.version/, "openapi version must be non-empty");
+await rejects({ openapi: { title: "A", version: "1", serve: true } }, /unknown key "serve"/, "openapi has no other keys");
+await rejects({ openapi: [] }, /openapi must be an object/, "openapi must be an object");
 await rejects({ plugins: {} }, /plugins must be an array/, "plugins must be an array");
 await rejects({ redirects: [{ source: "/a", destination: "/b", permanentz: true }] }, /Did you mean "permanent"\?/, "nested keys get the hint too");
 eq(didYouMean("i18N", CONFIG_KEYS), "i18n", "case is ignored");

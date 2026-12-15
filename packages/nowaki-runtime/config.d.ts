@@ -44,6 +44,28 @@ export interface NowakiConfig {
    * skipped, so `cond && plugin()` works.
    */
   plugins?: (NowakiPlugin | false | null | undefined)[];
+  /**
+   * OpenAPI 3.1 document for `routes/api`. Off unless set.
+   *
+   * `nowaki openapi` writes the file. `nowaki dev` serves it at `GET /__nowaki/openapi.json`
+   * (rebuilt from the current route files). Production servers do not serve it: publishing the
+   * API's shape is a choice you make with the generated file.
+   *
+   * The document lists paths, methods and path parameters. API routes do not declare request or
+   * response schemas, so none are invented. Authentication is not inferred. `POST`, `PUT`,
+   * `PATCH` and `DELETE` note the default cross-site check, and a literal `export const csrf = false`.
+   */
+  openapi?: OpenApiConfig;
+}
+
+/**
+ * `openapi` in nowaki.config. `title` and `version` are `info.title` and `info.version`.
+ */
+export interface OpenApiConfig {
+  /** `info.title`. A non-empty string; surrounding whitespace is removed. */
+  title: string;
+  /** `info.version`. A non-empty string, not necessarily a SemVer; surrounding whitespace is removed. */
+  version: string;
 }
 
 /** An array of rules, or a function (possibly async) returning one, called once at build time. */

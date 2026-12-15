@@ -150,7 +150,7 @@ pub fn spawn(root: &Path, with_config: bool) -> Result<Spawned> {
 impl Spawned {
     /// Waits for the host. Returns it (None without hooks: the host is killed) and, for
     /// `spawn(_, true)`, the build-time parts of nowaki.config normalized by the runtime
-    /// (`{ site?, fonts?, routing?, images? }`; `{}` when the config names none of them, an `Err`
+    /// (`{ site?, fonts?, routing?, cors?, images?, openapi? }`; `{}` when the config names none of them, an `Err`
     /// for an invalid config, already explained on stderr).
     pub fn finish(self) -> Result<(Option<PluginHost>, Result<serde_json::Value>)> {
         // No host: neither nowaki.config nor @tsrx/preact, or no runtime (so no site-config.mjs
@@ -239,7 +239,8 @@ fn finish(
     if has_resolve_id || has_load {
         feats.push("virtual modules (resolveId/load)");
     }
-    println!("[nowaki] loaded plugins ({})", feats.join(" + "));
+    // stderr: `nowaki openapi -o -` prints the document on stdout and nothing else.
+    eprintln!("[nowaki] loaded plugins ({})", feats.join(" + "));
     Ok((Some(PluginHost { child, bridge }), config))
 }
 

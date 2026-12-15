@@ -11,6 +11,7 @@ Types for nowaki.config.mjs (`@nowaki-dev/runtime/config`). `nowaki dev` / `nowa
 | Name | Kind | Summary |
 | --- | --- | --- |
 | [`NowakiConfig`](#nowakiconfig) | Interface | nowaki.config.mjs (or `.js`): the default export. |
+| [`OpenApiConfig`](#openapiconfig) | Interface | `openapi` in nowaki.config. |
 | [`RuleList`](#rulelist) | Type | An array of rules, or a function (possibly async) returning one, called once at build time. |
 | [`RedirectRule`](#redirectrule) | Interface | A `redirects` entry. |
 | [`RewriteRule`](#rewriterule) | Interface | A `rewrites` entry: a request matching `source` is routed as `destination`. |
@@ -44,6 +45,7 @@ export interface NowakiConfig {
     images?: ImagesConfig;
     cors?: CorsConfig;
     plugins?: (NowakiPlugin | false | null | undefined)[];
+    openapi?: OpenApiConfig;
 }
 ```
 
@@ -67,6 +69,15 @@ Members:
 - `cors`: Browser cross-origin reads (CORS) on app and API routes.
 - `plugins`: Build-time plugins (`@nowaki-dev/markdoc`, or your own [`NowakiPlugin`](#nowakiplugin)). A falsy entry is
   skipped, so `cond && plugin()` works.
+- `openapi`: OpenAPI 3.1 document for `routes/api`. Off unless set.
+
+  `nowaki openapi` writes the file. `nowaki dev` serves it at `GET /__nowaki/openapi.json`
+  (rebuilt from the current route files). Production servers do not serve it: publishing the
+  API's shape is a choice you make with the generated file.
+
+  The document lists paths, methods and path parameters. API routes do not declare request or
+  response schemas, so none are invented. Authentication is not inferred. `POST`, `PUT`,
+  `PATCH` and `DELETE` note the default cross-site check, and a literal `export const csrf = false`.
 
 Example:
 
@@ -75,9 +86,29 @@ import { defineConfig } from "@nowaki-dev/runtime/config";
 export default defineConfig({ site: "https://example.com", basePath: "/app" });
 ```
 
-Uses: [`FontConfig`](#fontconfig), [`RuleList`](#rulelist), [`RedirectRule`](#redirectrule), [`RewriteRule`](#rewriterule), [`HeaderRule`](#headerrule), [`I18nConfig`](#i18nconfig), [`ImagesConfig`](#imagesconfig), [`CorsConfig`](#corsconfig), [`NowakiPlugin`](#nowakiplugin).
+Uses: [`FontConfig`](#fontconfig), [`RuleList`](#rulelist), [`RedirectRule`](#redirectrule), [`RewriteRule`](#rewriterule), [`HeaderRule`](#headerrule), [`I18nConfig`](#i18nconfig), [`ImagesConfig`](#imagesconfig), [`CorsConfig`](#corsconfig), [`NowakiPlugin`](#nowakiplugin), [`OpenApiConfig`](#openapiconfig).
 
 Used by: [`defineConfig`](#defineconfig).
+
+### OpenApiConfig
+
+Interface. `import type { OpenApiConfig } from "@nowaki-dev/runtime/config";`
+
+```ts
+export interface OpenApiConfig {
+    title: string;
+    version: string;
+}
+```
+
+`openapi` in nowaki.config. `title` and `version` are `info.title` and `info.version`.
+
+Members:
+
+- `title`: `info.title`. A non-empty string; surrounding whitespace is removed.
+- `version`: `info.version`. A non-empty string, not necessarily a SemVer; surrounding whitespace is removed.
+
+Used by: [`NowakiConfig`](#nowakiconfig).
 
 ### RuleList
 

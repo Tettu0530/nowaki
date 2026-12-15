@@ -18,7 +18,7 @@ client:load: boolean (island usage)  # packages/nowaki-runtime/server/island-dir
 client:media: string (island usage)  # packages/nowaki-runtime/server/island-directive.mjs
 client:only: boolean (island usage)  # packages/nowaki-runtime/server/island-directive.mjs
 client:visible: boolean (island usage)  # packages/nowaki-runtime/server/island-directive.mjs
-csrf: Csrf (page with an action, API and file routes)  # packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/sidecar.mjs
+csrf: Csrf (page with an action, API and file routes)  # crates/nowaki-core/src/openapi.rs, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/sidecar.mjs
 default: component | ApiHandler | Middleware (page, layout, slot, _404, _500, loading, error, island; API / file route fallback; _middleware)  # packages/nowaki-runtime/server/api-route.mjs, packages/nowaki-runtime/server/app.mjs, packages/nowaki-runtime/server/error-pages.mjs, packages/nowaki-runtime/server/handler.mjs, packages/nowaki-runtime/server/isr-urls.mjs, packages/nowaki-runtime/server/live.mjs, packages/nowaki-runtime/server/render.mjs, packages/nowaki-runtime/server/slots.mjs, packages/nowaki-runtime/server/web.mjs
 head: string (page, layout; PageModule / LayoutModule)  # packages/nowaki-runtime/server/document-meta.mjs, packages/nowaki-runtime/server/document.mjs, packages/nowaki-runtime/server/locale-meta.mjs
 htmlAttrs: DocumentAttrs (page, layout)  # packages/nowaki-runtime/server/document-meta.mjs, packages/nowaki-runtime/server/document.mjs, packages/nowaki-runtime/server/locale-meta.mjs

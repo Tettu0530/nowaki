@@ -16,6 +16,9 @@ Page actions and API / file routes reject cross-site POST, PUT, PATCH and DELETE
   free of side effects.
 - Requests with neither header (curl, server-to-server calls, most native apps) pass. Don't rely
   on the check to authenticate them.
+- An OpenAPI document (`openapi` in nowaki.config) says this on `POST`, `PUT`, `PATCH` and
+  `DELETE`, and says when a route exports `csrf = false` as a boolean literal. It does not list
+  session cookies. Production does not serve the document. See [Data](./data.md#openapi).
 - `_middleware` runs **before** the check. On a cross-site write it sees an empty, read-only
   `ctx.session`. Don't change data in middleware.
 - Server functions and Jetstream POST events have their own gate (a JSON body, a custom header,

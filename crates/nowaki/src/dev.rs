@@ -53,6 +53,9 @@ pub struct DevState {
     /// nowaki.config routing from `.nowaki/routing.json`, read at startup. A change needs a
     /// restart, which `apply_changes` reports.
     front: Option<Arc<crate::front::Front>>,
+    /// Set when nowaki.config has `openapi`. Absent: `/__nowaki/openapi.json` is 404.
+    /// Production never serves the document.
+    openapi: Option<crate::openapi::Spec>,
     /// What `apply_changes` needs between batches: import edges and CSS Module class maps.
     hmr_graph: std::sync::Mutex<HmrGraph>,
 }
@@ -142,6 +145,13 @@ pub async fn run(root: PathBuf, bind: crate::listen::Bind, open: bool) -> Result
     if let Err(e) = crate::site::configure(&mut core, &config) {
         eprintln!("[nowaki] {e:#}");
     }
+    let openapi = match crate::openapi::spec_from_config(&config) {
+        Ok(spec) => spec,
+        Err(e) => {
+            eprintln!("[nowaki] {e:#}");
+            None
+        }
+    };
     // Fonts build in the background: startup doesn't wait on a download, and the renderer picks
     // up .nowaki/fonts.json once it exists.
     {
@@ -168,6 +178,7 @@ pub async fn run(root: PathBuf, bind: crate::listen::Bind, open: bool) -> Result
         fs_allow: compute_fs_allow(&root),
         expose,
         front: front.clone(),
+        openapi,
         hmr_graph: Default::default(),
     });
 
@@ -176,6 +187,7 @@ pub async fn run(root: PathBuf, bind: crate::listen::Bind, open: bool) -> Result
 
     let base = front.clone().filter(|f| f.has_base());
     let mut app = Router::new()
+        .route("/__nowaki/openapi.json", get(openapi_json))
         .route("/__nowaki/hmr", get(hmr_ws))
         .route("/__nowaki/live", get(live_ws))
         .route("/__nowaki/server-functions", get(server_functions))
@@ -548,6 +560,31 @@ async fn serve_fs(
         return (StatusCode::FORBIDDEN, "forbidden").into_response();
     }
     serve_file(state, canon).await
+}
+
+/// `GET /__nowaki/openapi.json`. 404 unless nowaki.config has `openapi`. The body is rebuilt
+/// from the current route files, so an edit shows up on the next fetch. A route that does not
+/// parse is a 500 naming the file; production never mounts this route.
+async fn openapi_json(State(state): State<Arc<DevState>>) -> Response {
+    let Some(spec) = &state.openapi else {
+        return (
+            StatusCode::NOT_FOUND,
+            "openapi is off (set openapi: { title, version } in nowaki.config)",
+        )
+            .into_response();
+    };
+    match crate::openapi::render(&state.core, spec) {
+        Ok(doc) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "application/json; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            doc.json,
+        )
+            .into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}")).into_response(),
+    }
 }
 
 /// The fallback: config routing, then `public/` files, virtual modules and app files, else the

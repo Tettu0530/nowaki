@@ -22,6 +22,7 @@ x-nowaki-cache (response header: HIT | STALE | MISS)  # crates/nowaki/src/start.
 /__nowaki/hmr  # crates/nowaki/src/dev.rs, crates/nowaki/src/dev/hmr.rs
 /__nowaki/image  # crates/nowaki-core/src/image.rs, crates/nowaki-core/src/transform.rs, crates/nowaki/src/content.rs, crates/nowaki/src/dev.rs
 /__nowaki/mcp  # crates/nowaki/src/forward.rs, crates/nowaki/src/mcp.rs
+/__nowaki/openapi  # crates/nowaki/src/dev.rs, crates/nowaki/src/forward.rs, crates/nowaki/src/openapi.rs, packages/nowaki-runtime/config.d.ts
 /__nowaki/ssr-module  # crates/nowaki/src/dev.rs, packages/nowaki-runtime/server/loader-hooks.mjs
 
 [internal]

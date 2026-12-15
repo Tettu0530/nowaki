@@ -1,0 +1,253 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Shop",
+    "version": "1.2.0",
+    "description": "Generated from routes/api. Request and response schemas are not declared, so none are invented here. Authentication is not inferred. POST, PUT, PATCH and DELETE reject cross-site requests unless the route exports `csrf = false`. A locale prefix is removed before routing, so the same operation is reached with `/<locale>` in front of the path."
+  },
+  "servers": [
+    {
+      "url": "https://shop.example"
+    }
+  ],
+  "paths": {
+    "/app/api/all/": {
+      "get": {
+        "operationId": "get_app_api_all",
+        "description": "Served by the default export. Request and response schemas are not declared.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_app_api_all",
+        "description": "Served by the default export. Request and response schemas are not declared. Cross-site requests are rejected unless this route exports `csrf = false`.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_app_api_all",
+        "description": "Served by the default export. Request and response schemas are not declared. Cross-site requests are rejected unless this route exports `csrf = false`.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patch_app_api_all",
+        "description": "Served by the default export. Request and response schemas are not declared. Cross-site requests are rejected unless this route exports `csrf = false`.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_app_api_all",
+        "description": "Served by the default export. Request and response schemas are not declared. Cross-site requests are rejected unless this route exports `csrf = false`.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "head": {
+        "operationId": "head_app_api_all",
+        "description": "Served by the default export. Request and response schemas are not declared.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "options": {
+        "operationId": "options_app_api_all",
+        "description": "Served by the default export. Request and response schemas are not declared.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      }
+    },
+    "/app/api/files/{path}/": {
+      "parameters": [
+        {
+          "name": "path",
+          "in": "path",
+          "required": true,
+          "description": "One or more URL segments, joined by `/`. The handler receives a string array. An OpenAPI path template does not match slashes, so this parameter stands in for the rest of the path.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "get_app_api_files_path",
+        "description": "Request and response schemas are not declared.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      }
+    },
+    "/app/api/health/": {
+      "get": {
+        "operationId": "get_app_api_health",
+        "description": "Request and response schemas are not declared.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      }
+    },
+    "/app/api/hook/": {
+      "post": {
+        "operationId": "post_app_api_hook",
+        "description": "Request and response schemas are not declared. This route exports `csrf = false`, so the cross-site write check does not run.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      }
+    },
+    "/app/api/mixed/": {
+      "get": {
+        "operationId": "get_app_api_mixed",
+        "description": "Request and response schemas are not declared.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_app_api_mixed",
+        "description": "Served by the default export. Request and response schemas are not declared. Cross-site requests are rejected unless this route exports `csrf = false`.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_app_api_mixed",
+        "description": "Served by the default export. Request and response schemas are not declared. Cross-site requests are rejected unless this route exports `csrf = false`.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "patch": {
+        "operationId": "patch_app_api_mixed",
+        "description": "Served by the default export. Request and response schemas are not declared. Cross-site requests are rejected unless this route exports `csrf = false`.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_app_api_mixed",
+        "description": "Served by the default export. Request and response schemas are not declared. Cross-site requests are rejected unless this route exports `csrf = false`.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "head": {
+        "operationId": "head_app_api_mixed",
+        "description": "Served by the default export. Request and response schemas are not declared.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "options": {
+        "operationId": "options_app_api_mixed",
+        "description": "Served by the default export. Request and response schemas are not declared.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      }
+    },
+    "/app/api/posts/{id}/": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "One URL segment.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "get_app_api_posts_id",
+        "description": "Request and response schemas are not declared.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_app_api_posts_id",
+        "description": "Request and response schemas are not declared. Cross-site requests are rejected unless this route exports `csrf = false`.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      }
+    },
+    "/app/api/reexport/": {
+      "put": {
+        "operationId": "put_app_api_reexport",
+        "description": "Request and response schemas are not declared. Cross-site requests are rejected unless this route exports `csrf = false`.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      }
+    },
+    "/app/api/typed/": {
+      "post": {
+        "operationId": "post_app_api_typed",
+        "description": "Request and response schemas are not declared. Cross-site requests are rejected unless this route exports `csrf = false`.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      }
+    },
+    "/app/api/v1.2": {
+      "get": {
+        "operationId": "get_app_api_v1_2",
+        "description": "Request and response schemas are not declared.",
+        "responses": {
+          "default": {
+            "description": "Not declared. The handler chooses the status and the body."
+          }
+        }
+      }
+    }
+  }
+}

@@ -101,6 +101,14 @@ npx nowaki typegen && npx tsc --noEmit
 The scaffold's `tsconfig.json` includes it, with `nowaki-env.d.ts` (asset, `?image` and
 `import.meta.env` types) and `nowaki-jsx.d.ts` (the `client:*` directives).
 
+## OpenAPI
+
+With `openapi: { title, version }` in `nowaki.config`, `nowaki dev` serves
+`GET /__nowaki/openapi.json`: the API routes' paths, methods and path parameters, rebuilt on
+each request. `nowaki openapi` writes the same document to a file (`-o -` prints it). Without
+the config key the URL is 404 and the command fails. Production does not serve the URL. See
+[Data](./data.md#openapi).
+
 ## Upgrading: `nowaki upgrade`
 
 ```sh
@@ -131,6 +139,6 @@ them with a fresh `npm create nowaki` app. The upgrade guide is
 
 ## Reference
 
-- [CLI](../reference/cli.md) (`dev`, `typegen`, `upgrade` and their flags)
+- [CLI](../reference/cli.md) (`dev`, `typegen`, `openapi`, `upgrade` and their flags)
 - [Environment variables](../reference/env-vars.md) (`NOWAKI_TOOLBAR`, `NOWAKI_EDITOR`,
   `NOWAKI_HINTS`, `NOWAKI_DEV_ALLOWED_HOSTS`, `NOWAKI_IMAGES_REFRESH`)
