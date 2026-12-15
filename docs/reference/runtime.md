@@ -207,6 +207,7 @@ export interface LoaderContext {
     redirect(to: string, opts: {
         basePath?: boolean;
     }): NowakiResult;
+    notFound(): NowakiResult;
     json<T>(data: T, init?: ResponseInit): NowakiResult;
     html(markup: string, init?: ResponseInit): NowakiResult;
     text(s: string, init?: ResponseInit): NowakiResult;
@@ -262,6 +263,11 @@ Members:
 - `redirect`: Redirects (302 by default). Return it from a loader, action, or middleware. Under
   nowaki.config `basePath`, a path starting with `/` gets the base in front unless it already
   starts with it; `{ basePath: false }` sends `to` as written.
+- `notFound`: Answers with the 404 page (`_404.tsx`, else the built-in one) and status 404, as for a URL
+  no route matches. Return or throw it from a page loader, an action or a middleware; the page
+  and its `meta` don't run. In an API or file route it answers a plain-text `404 Not Found`.
+  With `streaming = "early"` the status is already sent: the 404 page renders in place of the
+  page, with status 200.
 - `json`: Returns a JSON response.
 - `html`: Returns an HTML response.
 - `text`: Returns a text/plain response.

@@ -12,6 +12,13 @@ milestone's worth of work; the codename is noted per entry.
 
 ## [Unreleased]
 
+### Added
+- **`ctx.notFound()`** ([RFC 0239](./rfcs/0239-loader-not-found.md)): return or throw it from a
+  page loader, an action or a middleware to answer with the app's `_404.tsx` (or the built-in
+  404 page) and status 404, as for a URL no route matches. The page and its `meta` don't run.
+  In an API or file route it answers a plain-text `404 Not Found`. After a `streaming = "early"`
+  shell, the 404 page renders in place of the page.
+
 ### Fixed
 - **A page loader that returns `ctx.redirect()`, `ctx.json()` / `html()` / `text()` or a
   `Response` answers with it.** The page used to render with the result object as its `data`

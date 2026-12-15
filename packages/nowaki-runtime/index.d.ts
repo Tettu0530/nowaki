@@ -151,6 +151,14 @@ export interface LoaderContext {
    */
   redirect(to: string, status?: number, opts?: { basePath?: boolean }): NowakiResult;
   redirect(to: string, opts: { basePath?: boolean }): NowakiResult;
+  /**
+   * Answers with the 404 page (`_404.tsx`, else the built-in one) and status 404, as for a URL
+   * no route matches. Return or throw it from a page loader, an action or a middleware; the page
+   * and its `meta` don't run. In an API or file route it answers a plain-text `404 Not Found`.
+   * With `streaming = "early"` the status is already sent: the 404 page renders in place of the
+   * page, with status 200.
+   */
+  notFound(): NowakiResult;
   /** Returns a JSON response. */
   json<T>(data: T, init?: ResponseInit): NowakiResult;
   /** Returns an HTML response. */

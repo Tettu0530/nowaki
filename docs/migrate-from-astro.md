@@ -232,14 +232,13 @@ export const staticPaths = async () =>
 
 export const loader = async (ctx: LoaderContext) => {
   const post = await getEntry("blog", String(ctx.params.slug));
-  if (!post) ctx.status(404);
+  if (!post) return ctx.notFound(); // routes/_404.tsx, status 404
   return { post };
 };
 
-export const meta = ({ data }) => ({ title: data.post?.data.title });
+export const meta = ({ data }) => ({ title: data.post.data.title });
 
 export default function Post({ data }: PageProps<typeof loader>) {
-  if (!data.post) return <h1>Not found</h1>;
   return <article dangerouslySetInnerHTML={{ __html: data.post.html ?? "" }} />;
 }
 ```

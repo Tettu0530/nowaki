@@ -50,6 +50,7 @@ LoaderContext.setCookie(name: string, value: string, opts?: CookieOptions): this
 LoaderContext.deleteCookie(name: string, opts?: CookieOptions): this;
 LoaderContext.redirect(to: string, status?: number, opts?: { basePath?: boolean; }): NowakiResult;
 LoaderContext.redirect(to: string, opts: { basePath?: boolean; }): NowakiResult;
+LoaderContext.notFound(): NowakiResult;
 LoaderContext.json<T>(data: T, init?: ResponseInit): NowakiResult;
 LoaderContext.html(markup: string, init?: ResponseInit): NowakiResult;
 LoaderContext.text(s: string, init?: ResponseInit): NowakiResult;

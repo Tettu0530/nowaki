@@ -132,7 +132,7 @@ async function routeRequest(env, info, localized) {
 
     // Middleware runs before the 404 check and short-circuits if it returns a Response.
     const short = await runMiddleware(env, table, ctx, version, path, match);
-    if (short) return finalize(ctx, short, env, table, version);
+    if (short) return finalize(ctx, await notFoundPage(env, table, ctx, version, short, match?.isApi), env, table, version);
 
     // Intercepting routes: the client router asks for a slot's fragment with x-nowaki-intercept.
     // An app without slots pays the length check.
@@ -177,7 +177,7 @@ async function routeRequest(env, info, localized) {
       } finally {
         ctx.__trace?.end(tok);
       }
-      return finalize(ctx, res, env, table, version);
+      return finalize(ctx, await notFoundPage(env, table, ctx, version, res, true), env, table, version);
     }
 
     if (crossSite && typeof mod.action === "function") return finalize(ctx, FORBIDDEN, env, table, version);
@@ -192,14 +192,16 @@ async function routeRequest(env, info, localized) {
         ctx.__trace?.end(tok);
       }
       const res = toResult(out);
-      if (res) return finalize(ctx, res, env, table, version);
+      if (res) return finalize(ctx, await notFoundPage(env, table, ctx, version, res, false), env, table, version);
       ctx.actionData = out; // data → re-render the page
     }
 
-    const page = await renderRoute(env, table, match, mod, ctx, version, path);
+    const page = await notFoundPage(env, table, ctx, version, await renderRoute(env, table, match, mod, ctx, version, path), false);
     return finalize(ctx, intercepts ? varyIntercept(intercepts, path, page) : page, env, table, version);
   } catch (err) {
     if (ctx._redirect) return finalize(ctx, ctx._redirect, env, table, version); // throw path of ctx.redirect()
+    // Throw path of ctx.notFound().
+    if (ctx._notFound) return finalize(ctx, await notFoundPage(env, table, ctx, version, ctx._notFound, match?.isApi), env, table, version);
     const bodyErr = requestBodyResult(err, { dev: env.dev === true, json: Boolean(match?.isApi) });
     if (bodyErr) return finalize(ctx, bodyErr, env, table, version);
     return finalize(ctx, await render500(env, table, ctx, version, err), env, table, version);
@@ -248,6 +250,15 @@ function localizedRequest(env, info) {
 }
 
 const FORBIDDEN = { status: 403, headers: { "content-type": "text/plain; charset=utf-8" }, body: "Forbidden" };
+const NOT_FOUND_TEXT = { status: 404, headers: { "content-type": "text/plain; charset=utf-8" }, body: "Not Found" };
+
+// `ctx.notFound()` from a page loader, an action or a middleware renders the 404 page, as for a
+// URL no route matches; from an API or file route (`api`) it answers plain text. Any other
+// result passes through.
+async function notFoundPage(env, table, ctx, version, res, api) {
+  if (!res?.__notFound) return res;
+  return api ? NOT_FOUND_TEXT : render404(env, table, ctx, version);
+}
 
 // Read request headers without going through ctx.get, which records Vary inputs for ISR.
 function rawHeader(info) {
@@ -379,6 +390,7 @@ async function renderRoute(env, table, match, mod, ctx, version, path) {
         node: async () => {
           const n = await routeNode(env, table, match, mod, ctx, version, slots);
           if (ctx._redirect) throw ctx._redirect; // `return ctx.redirect(…)` from a loader
+          if (ctx._notFound) throw ctx._notFound; // `return ctx.notFound()`: earlyError renders _404
           return n;
         },
         onError: (err) => earlyError(env, table, ctx, version, err, match.file),

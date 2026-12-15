@@ -63,6 +63,16 @@ export async function earlyError(env, table, ctx, version, err, file) {
     const url = JSON.stringify(target).replace(/</g, "\\u003c");
     return `<script${nonceAttr()}>location.replace(${url})</script>`;
   }
+  // `ctx.notFound()`: the status is already sent, so the 404 page's component renders in place.
+  if (ctx._notFound) {
+    try {
+      const mod = table.notFound ? await env.importModule(table.notFound, version) : null;
+      if (typeof mod?.default === "function") return await renderToStringAsync(h(mod.default, { url: ctx.url }));
+    } catch (e) {
+      logError("", e, { trace: ctx.__trace });
+    }
+    return "<h1>404 Not Found</h1>";
+  }
   logError("", err, { trace: ctx.__trace });
   const route = routeOf(table, file);
   const boundary = (table.errorBoundaries ?? [])
