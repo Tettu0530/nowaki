@@ -14,6 +14,7 @@ Generated from the source by `scripts/gen-reference.mjs`; do not edit by hand. T
 | [`nowaki prerender`](#nowaki-prerender) | Prerender as a static site (SSG) |
 | [`nowaki upgrade`](#nowaki-upgrade) | Update nowaki (CLI) and @nowaki-dev/runtime to the latest version |
 | [`nowaki typegen`](#nowaki-typegen) | Generate typed routes (.nowaki/types.d.ts) |
+| [`nowaki openapi`](#nowaki-openapi) | Write an OpenAPI 3.1 document for routes/api (requires openapi in nowaki.config) |
 | `nowaki help` | Print this message or the help of the given subcommand(s) |
 
 | Flag | Description |
@@ -84,6 +85,16 @@ Generate typed routes (.nowaki/types.d.ts).
 | Argument or flag | Default | Description |
 | --- | --- | --- |
 | `<DIR>` | `.` | App root directory |
+| `--help -h` |  | Print help |
+
+## nowaki openapi
+
+Write an OpenAPI 3.1 document for routes/api (requires openapi in nowaki.config).
+
+| Argument or flag | Default | Description |
+| --- | --- | --- |
+| `<DIR>` | `.` | App root directory |
+| `--out -o <OUT>` | `openapi.json` | Output path, relative to the app root unless absolute; `-` prints the document |
 | `--help -h` |  | Print help |
 
 The environment variables the servers read are in [env-vars.md](env-vars.md).

@@ -183,6 +183,10 @@ NowakiConfig.i18n?: I18nConfig;
 NowakiConfig.images?: ImagesConfig;
 NowakiConfig.cors?: CorsConfig;
 NowakiConfig.plugins?: (NowakiPlugin | false | null | undefined)[];
+NowakiConfig.openapi?: OpenApiConfig;
+export interface OpenApiConfig {}
+OpenApiConfig.title: string;
+OpenApiConfig.version: string;
 export type RuleList<R> = R[] | (() => R[] | Promise<R[]>);
 export interface RedirectRule {}
 RedirectRule.source: string;

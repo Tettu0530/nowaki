@@ -11,6 +11,7 @@ command start  # Serve a built app in production mode
 command prerender  # Prerender as a static site (SSG)
 command upgrade  # Update nowaki (CLI) and @nowaki-dev/runtime to the latest version
 command typegen  # Generate typed routes (.nowaki/types.d.ts)
+command openapi  # Write an OpenAPI 3.1 document for routes/api (requires openapi in nowaki.config)
 command help  # Print this message or the help of the given subcommand(s)
 --help -h  # Print help
 --version -V  # Print version
@@ -48,4 +49,9 @@ command help  # Print this message or the help of the given subcommand(s)
 
 [stable nowaki typegen]
 <DIR> default=.  # App root directory
+--help -h  # Print help
+
+[stable nowaki openapi]
+<DIR> default=.  # App root directory
+--out -o <OUT> default=openapi.json  # Output path, relative to the app root unless absolute; `-` prints the document
 --help -h  # Print help

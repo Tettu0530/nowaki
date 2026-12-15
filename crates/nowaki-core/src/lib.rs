@@ -20,6 +20,7 @@ pub mod highlight;
 pub mod image;
 pub mod live_hint;
 pub mod mdx;
+pub mod openapi;
 pub mod page_scripts;
 pub mod public;
 pub mod remote_image;

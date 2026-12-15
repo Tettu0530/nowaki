@@ -26,7 +26,9 @@ pub const CONFIG_KEYS: &[&str] = &[
     "headers",
     "i18n",
     "images",
+    "cors",
     "plugins",
+    "openapi",
 ];
 
 /// The oldest Node line the runtime supports (`engines.node` in its package.json).

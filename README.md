@@ -36,6 +36,7 @@ Nowaki (野分, an archaic Japanese word for a typhoon) is a full-stack framewor
 - Jetstream islands: server-reactive islands that ship no component JS. State stays on the server, and patches arrive over WebSocket (`nowaki dev` / `nowaki start`) or per event over POST on the deploy adapters. Live queries (`publish`) and shared rooms are included.
 - File-based routing with nested layouts, middleware, Remix-style `loader` / `action`, API routes, route groups, and parallel and intercepting routes. Actions and API routes read urlencoded and multipart bodies as `FormData`.
 - Server functions (`"use server"`) with Standard Schema validation.
+- OpenAPI 3.1 for `routes/api` (`nowaki openapi`, and `GET /__nowaki/openapi.json` in dev). Opt-in with `openapi: { title, version }` in nowaki.config. The document lists paths, methods and path parameters, and leaves request and response schemas undescribed. Production does not serve the document.
 - Types for every route export (`PageModule`, `ApiModule`, ...), typed links from the route tree, and a typed `nowaki.config` (`defineConfig`) that rejects unknown keys.
 - Content sites: content collections, Markdown / MDX (and Markdoc via `@nowaki-dev/markdoc`), `<Image>` with AVIF and `srcset`, typed `meta`, a generated sitemap, self-hosted fonts, and per-route JS budgets.
 - Routing config in `nowaki.config.mjs`: `redirects`, `rewrites`, `headers`, `basePath`, `trailingSlash`, and i18n routing.

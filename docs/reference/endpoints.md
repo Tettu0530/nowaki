@@ -22,6 +22,6 @@ Purges ISR pages on the server that receives it, as `revalidatePath` / `revalida
 These exist and may change in any release (wire protocols that only need to match within one build, and dev-only tools):
 
 - Internal: `/__nowaki/boundaries`, `/__nowaki/dev-info`, `/__nowaki/fn`, `/__nowaki/fonts`, `/__nowaki/isr-urls`, `/__nowaki/live`, `/__nowaki/live-event`, `/__nowaki/live-render`, `/__nowaki/route-css`, `/__nowaki/server-functions`.
-- Dev server only: `/@fs/`, `/__nowaki/css`, `/__nowaki/devtools`, `/__nowaki/hmr`, `/__nowaki/image`, `/__nowaki/mcp`, `/__nowaki/ssr-module`.
+- Dev server only: `/@fs/`, `/__nowaki/css`, `/__nowaki/devtools`, `/__nowaki/hmr`, `/__nowaki/image`, `/__nowaki/mcp`, `/__nowaki/openapi`, `/__nowaki/ssr-module`.
 
 Headers and cookies: [headers.md](headers.md).

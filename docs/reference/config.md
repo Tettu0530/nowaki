@@ -30,6 +30,7 @@ An unknown key is an error at every level, with a "did you mean" hint. Types: [r
 | [`images`](#images) | `ImagesConfig` | `<Image>` options. |
 | [`cors`](#cors) | `CorsConfig` | Browser cross-origin reads (CORS) on app and API routes. |
 | [`plugins`](#plugins) | `(NowakiPlugin \| false \| null \| undefined)[]` | Build-time plugins (`@nowaki-dev/markdoc`, or your own [`NowakiPlugin`](runtime-config.md#nowakiplugin)). |
+| [`openapi`](#openapi) | `OpenApiConfig` | OpenAPI 3.1 document for `routes/api`. |
 
 ### site
 
@@ -175,6 +176,28 @@ Build-time plugins (`@nowaki-dev/markdoc`, or your own [`NowakiPlugin`](runtime-
 skipped, so `cond && plugin()` works.
 
 See [`NowakiPlugin`](runtime-config.md#nowakiplugin).
+
+### openapi
+
+```ts
+openapi?: OpenApiConfig
+```
+
+OpenAPI 3.1 document for `routes/api`. Off unless set.
+
+`nowaki openapi` writes the file. `nowaki dev` serves it at `GET /__nowaki/openapi.json`
+(rebuilt from the current route files). Production servers do not serve it: publishing the
+API's shape is a choice you make with the generated file.
+
+The document lists paths, methods and path parameters. API routes do not declare request or
+response schemas, so none are invented. Authentication is not inferred. `POST`, `PUT`,
+`PATCH` and `DELETE` note the default cross-site check, and a literal `export const csrf = false`.
+
+Accepted keys (from the validator):
+
+- `openapi`: `title`, `version`
+
+See [`OpenApiConfig`](runtime-config.md#openapiconfig).
 
 ## Plugin hooks
 

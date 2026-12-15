@@ -980,3 +980,90 @@ fn upgrade_to_a_new_major_reports_what_to_change_and_installs_nothing() {
     let (ok, out) = run_with_env(&["upgrade", dir_s, "--to", "^1"], &[]);
     assert!(!ok && out.contains("neither a version"), "{out}");
 }
+
+#[test]
+fn openapi_writes_api_routes_and_refuses_a_config_without_the_key() {
+    let root = example_root();
+    if !deps_installed(&root) {
+        eprintln!("skip: examples/hello deps not installed");
+        return;
+    }
+    let dir = tempfile::Builder::new()
+        .prefix("openapi-app-")
+        .tempdir_in(root.parent().unwrap())
+        .expect("tempdir");
+    let app = dir.path();
+    std::fs::create_dir_all(app.join("routes/api/posts")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.join("node_modules"), app.join("node_modules")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(root.join("node_modules"), app.join("node_modules")).unwrap();
+    std::fs::write(app.join("package.json"), r#"{"type":"module"}"#).unwrap();
+    std::fs::write(
+        app.join("nowaki.config.mjs"),
+        "export default { openapi: { title: \"Shop\", version: \"1.0.0\" }, basePath: \"/app\", site: \"https://shop.example\" };\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("routes/index.tsx"),
+        "export default function Page() { return null; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("routes/feed.xml.ts"),
+        "export function GET() { return \"\"; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("routes/api/posts/[id].ts"),
+        "export function GET() {}\nexport function POST() {}\n",
+    )
+    .unwrap();
+    let dir_s = app.to_str().unwrap();
+    let bin = env!("CARGO_BIN_EXE_nowaki");
+    let printed = Command::new(bin)
+        .args(["openapi", dir_s, "-o", "-"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&printed.stdout);
+    let stderr = String::from_utf8_lossy(&printed.stderr);
+    assert!(
+        printed.status.success(),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    let v: serde_json::Value = serde_json::from_str(&stdout).expect(&stdout);
+    assert_eq!(v["openapi"], "3.1.0");
+    assert_eq!(v["info"]["title"], "Shop");
+    assert_eq!(v["servers"][0]["url"], "https://shop.example");
+    assert!(v["paths"].get("/app/api/posts/{id}").is_some(), "{v}");
+    assert!(v["paths"].get("/app/feed.xml").is_none());
+    assert!(v["paths"].get("/app").is_none());
+
+    let wrote = Command::new(bin).args(["openapi", dir_s]).output().unwrap();
+    assert!(
+        wrote.status.success(),
+        "{}",
+        String::from_utf8_lossy(&wrote.stderr)
+    );
+    let file = std::fs::read_to_string(app.join("openapi.json")).expect("openapi.json");
+    assert!(file.contains("\"/app/api/posts/{id}\""));
+
+    std::fs::write(
+        app.join("nowaki.config.mjs"),
+        "export default { site: \"https://shop.example\" };\n",
+    )
+    .unwrap();
+    let missing = Command::new(bin)
+        .args(["openapi", dir_s, "-o", "-"])
+        .output()
+        .unwrap();
+    let err = format!(
+        "{}{}",
+        String::from_utf8_lossy(&missing.stdout),
+        String::from_utf8_lossy(&missing.stderr)
+    );
+    assert!(
+        !missing.status.success() && err.contains("no `openapi` key"),
+        "{err}"
+    );
+}

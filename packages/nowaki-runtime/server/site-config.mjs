@@ -31,6 +31,7 @@ export const CONFIG_KEYS = Object.freeze([
   "images",
   "cors",
   "plugins",
+  "openapi",
 ]);
 
 /// The keys of a `fonts[]` entry. Every font takes `common`; a Google font (`provider: "google"`)
@@ -58,7 +59,7 @@ export function configOf(mod) {
   return {};
 }
 
-/// The build-time config: `{ site?, fonts?, routing?, cors?, images? }`. Throws on an invalid value,
+/// The build-time config: `{ site?, fonts?, routing?, cors?, images?, openapi? }`. Throws on an invalid value,
 /// including an unknown top-level key. `redirects` / `rewrites` / `headers` may be (async)
 /// functions, called once here.
 export async function normalizeConfig(config) {
@@ -80,7 +81,29 @@ export async function normalizeConfig(config) {
   if (cors) out.cors = cors;
   const images = normalizeImages(config.images);
   if (images) out.images = images;
+  const openapi = normalizeOpenApi(config.openapi);
+  if (openapi) out.openapi = openapi;
   return out;
+}
+
+/// `openapi: { title, version }`. Absent means the document is not generated and dev does not
+/// serve it. There is no flag that turns the document on in production.
+function normalizeOpenApi(value) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`openapi must be an object (got ${typeof value})`);
+  }
+  keys(value, ["title", "version"], "openapi");
+  const title = requiredText(value.title, "openapi.title");
+  const version = requiredText(value.version, "openapi.version");
+  return { title, version };
+}
+
+function requiredText(value, label) {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new Error(`${label} must be a non-empty string`);
+  }
+  return value.trim();
 }
 
 export function normalizeCors(value) {

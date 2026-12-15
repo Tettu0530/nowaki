@@ -5,7 +5,8 @@
 //! `fonts` (fonts.rs), `routing` (basePath, trailingSlash, redirects, rewrites, headers, i18n:
 //! normalized and validated by site-config.mjs, written to `dist/server/routing.json`; dev:
 //! `.nowaki/routing.json`), optional `cors` (written to `dist/server/cors.json`; dev:
-//! `.nowaki/cors.json`), and `images` (remote image patterns). Read before the build, so an
+//! `.nowaki/cors.json`), `images` (remote image patterns) and `openapi` (`nowaki openapi` and
+//! the dev document; not written to disk here). Read before the build, so an
 //! invalid config fails before anything is built.
 
 use std::path::Path;

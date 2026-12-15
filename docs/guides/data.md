@@ -223,6 +223,42 @@ export async function POST(ctx: LoaderContext) {
 Working examples: `examples/hello/routes/api/` (`echo.ts`, `upload.ts`, `session.ts`,
 `stream.ts`, `webhook.ts`).
 
+### OpenAPI
+
+API routes do not declare a request or response schema, so Nowaki does not invent one. With
+`openapi` set in `nowaki.config`, it writes an OpenAPI 3.1 document that lists each API route's
+path, methods and path parameters, and says the body is not declared.
+
+```js
+// nowaki.config.mjs
+import { defineConfig } from "@nowaki-dev/runtime/config";
+
+export default defineConfig({
+  openapi: { title: "Shop", version: "1.0.0" },
+});
+```
+
+```sh
+npx nowaki openapi                 # openapi.json in the app root
+npx nowaki openapi -o -            # print it
+```
+
+While `nowaki dev` is running, the same document is at `GET /__nowaki/openapi.json` (and under
+`basePath`, if you set one). It is rebuilt from the current files on each request. A change to
+`nowaki.config` still needs a restart. Production (`nowaki start` and the adapters) does not
+serve the URL. Publish the file yourself if you want clients to have it.
+
+The document leaves out pages and file routes (`feed.xml.ts`). A `default` export covers every
+method the file does not name. `POST`, `PUT`, `PATCH` and `DELETE` note the cross-site check,
+including a literal `export const csrf = false`. Authentication is not listed: a route that
+reads `ctx.session` is not marked as cookie auth, because that is not visible from the exports.
+`[id]` becomes `{id}`. `[...path]` is one parameter whose description says the handler receives
+a string array; an OpenAPI template does not match slashes.
+
+A value export named `GET` / `POST` / … is listed. The module is not run, so Nowaki does not
+check that the value is a function. `export *` is an error (the method names would be missing).
+Lowercase method exports are an error, the same as at runtime.
+
 ## Server functions
 
 A module whose first statement is `"use server"` is a set of server functions. Client code that

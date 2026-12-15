@@ -12,6 +12,7 @@ mod listen;
 mod live;
 mod mcp;
 mod obs;
+mod openapi;
 mod plugins;
 mod prerender;
 mod readiness;
@@ -112,6 +113,15 @@ enum Command {
         /// App root directory
         #[arg(default_value = ".")]
         dir: PathBuf,
+    },
+    /// Write an OpenAPI 3.1 document for routes/api (requires openapi in nowaki.config)
+    Openapi {
+        /// App root directory
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Output path, relative to the app root unless absolute; `-` prints the document
+        #[arg(short, long, default_value = "openapi.json")]
+        out: String,
     },
 }
 
@@ -256,6 +266,10 @@ fn main() -> anyhow::Result<()> {
         Command::Typegen { dir } => {
             let root = dunce::canonicalize(&dir)?;
             typegen::run(root)
+        }
+        Command::Openapi { dir, out } => {
+            let root = dunce::canonicalize(&dir)?;
+            openapi::run(root, out)
         }
     }
 }

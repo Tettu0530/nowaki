@@ -13,12 +13,16 @@ use axum::http::{header, HeaderMap, HeaderName};
 /// `live-render` bodies: state to re-render, the request context for `getContext()`; `dev-info`
 /// lists app files; `isr-urls` lists ISR pages and runs `staticPaths`), and the dev MCP and dev
 /// toolbar paths, which only `nowaki dev` mounts (loopback-only).
-const INTERNAL_PATHS: [&str; 5] = [
+const INTERNAL_PATHS: [&str; 6] = [
     "/__nowaki/live-render",
     "/__nowaki/dev-info",
     "/__nowaki/isr-urls",
     "/__nowaki/mcp",
     "/__nowaki/devtools",
+    // Dev serves the OpenAPI document here. Production must not proxy the path (it would
+    // otherwise reach the sidecar, which does not know it). The document stays a file the
+    // app publishes itself.
+    "/__nowaki/openapi.json",
 ];
 
 /// Whether `path` is one of the internal endpoints above (or below one of them), which dev and
@@ -263,6 +267,8 @@ mod tests {
         assert!(!is_internal_path("/__nowaki/mcpx"));
         assert!(is_internal_path("/__nowaki/devtools"));
         assert!(!is_internal_path("/__nowaki/devtoolsx"));
+        assert!(is_internal_path("/__nowaki/openapi.json"));
+        assert!(!is_internal_path("/__nowaki/openapi"));
         // Client-facing (behind NOWAKI_REVALIDATE_SECRET), so it is proxied.
         assert!(!is_internal_path("/__nowaki/revalidate"));
         // Public, answered by start.rs itself (the sidecar's copy is only pinged by Rust).
