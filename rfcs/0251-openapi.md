@@ -1,8 +1,8 @@
-# RFC 0000: OpenAPI document for API routes
+# RFC 0251: OpenAPI document for API routes
 
 Status: Draft
 Author: tikipiya
-Pull request: opened with this file
+Pull request: https://github.com/Tettu0530/nowaki/pull/251
 Tracking issue: none
 Implementation: https://github.com/Tettu0530/nowaki/pull/250 (draft, targets 1.1, after this RFC is accepted)
 
