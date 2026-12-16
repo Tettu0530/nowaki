@@ -560,7 +560,8 @@ jobs:
           AUTHOR: ${{ github.event.pull_request.user.login }}
 
   # The single required status check: green only when every job above passed
-  # (pr-size is skipped outside pull requests).
+  # (pr-size is skipped outside pull requests). A matrix leg that never gets a
+  # runner is `abandoned` on the parent job, not `cancelled`.
   ci-ok:
     name: CI OK
     if: always()
@@ -570,6 +571,6 @@ jobs:
     steps:
       - run: |
           echo "results: $RESULTS"
-          if echo "$RESULTS" | grep -qE 'failure|cancelled'; then exit 1; fi
+          if echo "$RESULTS" | grep -qE 'failure|cancelled|abandoned'; then exit 1; fi
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
