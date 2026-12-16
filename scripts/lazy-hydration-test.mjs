@@ -96,10 +96,10 @@ try {
   await cdp.evalAsync(`window.__plus('sec-load'); return true;`);
   let loadCount = await cdp.evalAsync(`return window.__count('sec-load');`);
   const loadDeadline = Date.now() + 3000;
-  while (loadCount !== "1" && Date.now() < loadDeadline) {
+  while (loadCount === "0" && Date.now() < loadDeadline) {
     await sleep(150);
     loadCount = await cdp.evalAsync(`return window.__count('sec-load');`);
-    if (loadCount === "1") break;
+    if (loadCount !== "0") break;
     await cdp.evalAsync(`window.__plus('sec-load'); return true;`);
     await sleep(80);
     loadCount = await cdp.evalAsync(`return window.__count('sec-load');`);
