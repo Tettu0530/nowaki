@@ -59,13 +59,13 @@ OpenAPI 3.1. `info.title` and `info.version` come from the config. `info.descrip
 
 `servers[0].url` is `site`, or `"/"` when `site` is unset. Paths are browser paths: `basePath` in front, and a trailing slash only for `trailingSlash: "always"`, not after a segment that contains `.` (the same rule as `Front::browser_path`).
 
-Only API route modules are listed (`routes/api/**`, route groups ignored). Pages, file routes (`feed.xml.ts`, including one placed under `api/`), conventions, slots, and intercepting files are left out. A module with no method export and no value `default` is left out.
+Only API route modules are listed (`routes/api/**`, route groups ignored). Pages, file routes (`feed.xml.ts`, including one placed under `api/`), conventions, slots, and intercepting files are left out. Describing file routes is out of scope. A later RFC can take that up if there is demand. A module with no method export and no value `default` is left out.
 
 Methods are the uppercase exports `api-route.mjs` dispatches: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`. A value `default` covers every method the file does not name, and the operation says so. `export { POST as PUT }` is listed as `PUT`. `export type GET` is ignored. An all-lowercase `get` / `post` / … is an error, matching the runtime. `Get` is not a handler and is omitted. A bare `export *` is an error, because the method names are not in the file. The module is not executed, so a value export is listed even when it is not a function.
 
 `[id]` becomes `{id}` with schema `{ "type": "string" }` and the description "One URL segment." `[...path]` is one parameter. The description says the handler receives a string array and that an OpenAPI template does not match slashes. The schema stays `{ "type": "string" }` so a client generator does not serialize an array into the URL. A `[...name]` that is not the last segment matches one segment, as the router does. `[[...slug]]` is an error (there is no optional catch-all). A repeated parameter name is an error. A literal segment containing `{` or `}` is an error.
 
-`operationId` is the lowercase method, `_`, then the browser path with non-alphanumerics collapsed to `_`. A collision gets a numeric suffix (`_2`, …) in filesystem walk order.
+`operationId` is the lowercase method, `_`, then the browser path with non-alphanumerics collapsed to `_`. Route files are sorted by file path before ids are assigned (`files.sort()` in `openapi.rs`), so a collision's numeric suffix (`_2`, …) follows sorted file path order. The same tree produces the same ids on every OS. Adding a route can still renumber a colliding id: a new file that sorts earlier takes the unsuffixed id, and the one that had it moves to the next suffix.
 
 ### What the document does not contain
 
@@ -113,8 +113,8 @@ Conversion stays behind an adapter: if the schema object can produce JSON Schema
 
 Not part of this RFC: an OpenAPI viewer in the dev toolbar, and a command that emits a typed client from the file.
 
+Session-cookie `securitySchemes` are out of scope too. This RFC does not infer authentication. A later RFC could add them if a route's use of `ctx.session` is visible without executing the module.
+
 ## Unresolved questions
 
-- Whether `operationId`s should be stable when two paths collapse to the same id. The suffix follows filesystem order today.
-- Whether a future version should describe file routes (`feed.xml.ts`). They are endpoints, but they are not `routes/api`.
-- Whether session-cookie `securitySchemes` can be added once a route's use of `ctx.session` is visible without executing it. This RFC does not infer it.
+None. Colliding `operationId`s follow sorted file path order, as described above. File routes and session `securitySchemes` are out of scope.
