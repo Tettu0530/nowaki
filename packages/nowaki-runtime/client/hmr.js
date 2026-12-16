@@ -384,7 +384,18 @@ function syncHead(doc) {
     if (!keep.has(n) && n.tagName !== "SCRIPT") n.remove();
     n = after;
   }
-  for (const el of nodes) end.before(stampNonce(el));
+  // A node that is already the next element stays there. Moving a stylesheet
+  // `<link>` detaches it, and Chrome drops its rules until the request applies.
+  let cursor = start.nextSibling;
+  for (const el of nodes) {
+    while (cursor && cursor !== end && cursor.nodeType !== 1) cursor = cursor.nextSibling;
+    if (cursor === el) {
+      stampNonce(el);
+      cursor = el.nextSibling;
+      continue;
+    }
+    (cursor && cursor !== end ? cursor : end).before(stampNonce(el));
+  }
 }
 
 // A slot fragment's stylesheets, into the head region (as the router adds them).

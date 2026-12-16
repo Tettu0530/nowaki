@@ -559,8 +559,9 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
 
-  # The single required status check: green only when every job above passed
-  # (pr-size is skipped outside pull requests).
+  # The single required status check: green only when every result is
+  # success or skipped (pr-size is skipped outside pull requests). Any other
+  # result fails it, including a matrix leg that never gets a runner.
   ci-ok:
     name: CI OK
     if: always()
@@ -570,6 +571,6 @@ jobs:
     steps:
       - run: |
           echo "results: $RESULTS"
-          if echo "$RESULTS" | grep -qE 'failure|cancelled'; then exit 1; fi
+          if echo "$RESULTS" | tr ' ' '\n' | grep -qvE '^(success|skipped)$'; then exit 1; fi
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
