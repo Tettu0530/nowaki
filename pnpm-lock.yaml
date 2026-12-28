@@ -48,8 +48,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/nowaki-runtime
       '@tsrx/preact':
-        specifier: ^0.4.21
-        version: 0.4.21(preact@11.3.0)
+        specifier: ^0.4.22
+        version: 0.4.22(preact@11.3.0)
       preact:
         specifier: ^11.3.0
         version: 11.3.0(preact-render-to-string@6.8.4)
@@ -117,16 +117,16 @@ packages:
     peerDependencies:
       acorn: ^8.9.0
 
-  '@tsrx/core@0.13.3':
-    resolution: {integrity: sha512-FWHgRiADKsSTy4NWuZjsknh33IwvzHhBc2+HJxUH6qdl5uTgWvgWvCwFxHE1oW0RbYNHjnsQqfLLNWC5YBBlGg==}
+  '@tsrx/core@0.13.4':
+    resolution: {integrity: sha512-GLbyyjFuPJQyLG8yruQKaXnK9Z8xQP+YkwdupV+QqoFGMx9ky3cCgugn98fLC/SZJ9dpYOiWzf7F1f1lS3ndDw==}
 
   '@tsrx/preact-runtime@0.2.1':
     resolution: {integrity: sha512-rA1yVBVG0sVuqrP+ktwu5tq52hQrBVvJglJtu6ugQsR9xWnNJjdVQCfggoeoR1emyz4wUG3yPEaEjNwicf+akw==}
     peerDependencies:
       preact: '>=10'
 
-  '@tsrx/preact@0.4.21':
-    resolution: {integrity: sha512-gplhj7HADgHytYQYJqOmth/ZcuB2Yjk87irYepF1+SVSymCZYvlAE5Tb9uQD+S5WEmtKxGZcWH8SGjTmFkFFdQ==}
+  '@tsrx/preact@0.4.22':
+    resolution: {integrity: sha512-mnmwVKJisQNTv5vIHoH0K87jaHnDRml7Ab6qa45Q1OfdjDiik2vb2XCphGCpjzjDlZANlvn8BYVQ/VpTKvCjQQ==}
     peerDependencies:
       preact: '>=10'
 
@@ -206,7 +206,7 @@ snapshots:
     dependencies:
       acorn: 8.19.0
 
-  '@tsrx/core@0.13.3':
+  '@tsrx/core@0.13.4':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
       '@noble/hashes': 2.2.0
@@ -227,9 +227,9 @@ snapshots:
       '@tsrx/runtime': 0.2.6
       preact: 11.3.0(preact-render-to-string@6.8.4)
 
-  '@tsrx/preact@0.4.21(preact@11.3.0)':
+  '@tsrx/preact@0.4.22(preact@11.3.0)':
     dependencies:
-      '@tsrx/core': 0.13.3
+      '@tsrx/core': 0.13.4
       '@tsrx/preact-runtime': 0.2.1(preact@11.3.0)
       esrap: 2.4.2
       preact: 11.3.0(preact-render-to-string@6.8.4)
